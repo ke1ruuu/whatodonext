@@ -1,5 +1,7 @@
 # What To Do Next (WTDN)
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 > **One goal in, one next action out.**  
 > An AI-powered decision engine that turns overwhelming ambitions into sequential milestones, filters tasks by your real-time time and energy, and hands back exactly one thing to do right now — with the arithmetic behind the pick.
 
@@ -191,4 +193,4 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to get start
 
 ## 📜 License
 
-Private / Proprietary. All rights reserved.
+Distributed under the [MIT License](LICENSE). See [`LICENSE`](LICENSE) for the full license text.
