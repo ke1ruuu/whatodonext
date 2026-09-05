@@ -1,0 +1,121 @@
+{
+  "title": "Choose the visual world",
+  "question": "The roll assigned Liquid Glass interface. Keep it, take an alternate, or re-roll.",
+  "options": [
+    {
+      "id": "assigned",
+      "label": "Liquid Glass Interface",
+      "kicker": "THE ROLL",
+      "lineage": "Apple 2025 iOS/iPadOS/macOS design language",
+      "thesis": "Translucent depth that reflects and refracts content while dynamically adapting to bring focus to tasks.",
+      "palette": [
+        "#000000",
+        "#ffffff",
+        "#1e90ff",
+        "#f5f5f7"
+      ],
+      "materials": [
+        "Liquid Glass",
+        "frosted translucency",
+        "specular highlights"
+      ],
+      "viewport": "Cards with glassmorphism, subtle borders, depth from multi-layered shadows, and dynamic highlights that respond to content.",
+      "risk": "Reads generic when the translucency lacks clear purpose.",
+      "raised": [
+        {
+          "from": "apple-2025-design",
+          "raise": "The interface owns its whole depth system: controls, navigation, and content all use Liquid Glass with real-time rendering."
+        }
+      ],
+      "comp": ".impeccable/mocks/decision/assigned.webp"
+    },
+    {
+      "id": "model-pick",
+      "label": "Clean Glass Minimalism",
+      "kicker": "IMPECCABLE'S PICK",
+      "lineage": "Apple design evolution from skeuomorphism",
+      "thesis": "Subtle translucency with precise depth, quiet elegance, and confidence in whitespace.",
+      "palette": [
+        "#ffffff",
+        "#1d1d1f",
+        "#007aff"
+      ],
+      "materials": [
+        "Soft glass",
+        "gentle elevation",
+        "refined gradients"
+      ],
+      "viewport": "Cards with soft frosted glass, subtle borders, quiet shadows, and emphasis through whitespace and type scale.",
+      "risk": "Also the direction most runs in this category land on.",
+      "comp": ".impeccable/mocks/decision/model-pick.webp"
+    },
+    {
+      "id": "challenger-tactile-glass",
+      "label": "Tactile Liquid Glass",
+      "verdict": "competitive",
+      "lineage": "visionOS depth layering",
+      "thesis": "Multi-layer depth with specular highlights that react to motion and content.",
+      "palette": [
+        "#0a0a0a",
+        "#f5f5f7",
+        "#3b82f6"
+      ],
+      "materials": [
+        "Dynamic glass",
+        "specular response",
+        "layered translucency"
+      ],
+      "viewport": "Cards with multiple glass layers, dynamic specular highlights, and content-aware translucency.",
+      "case": "Fuses cleanly: depth system maps to task hierarchy; stronger on spatial thinking.",
+      "risk": "Reads experimental when the layers don't serve the task.",
+      "comp": ".impeccable/mocks/decision/challenger-tactile-glass.webp"
+    },
+    {
+      "id": "challenger-neumorphic-glass",
+      "label": "Neumorphic Glass",
+      "verdict": "declined",
+      "lineage": "Soft UI with depth through gradients",
+      "palette": [
+        "#f0f0f0",
+        "#1a1a1a",
+        "#007aff"
+      ],
+      "materials": [
+        "Gradient depth",
+        "soft highlights",
+        "subtle borders"
+      ],
+      "case": "Fuses poorly: gradients read as decoration when they don't serve function.",
+      "kept": "Tactile depth through careful lighting.",
+      "comp": ".impeccable/mocks/decision/challenger-neumorphic-glass.webp"
+    }
+  ],
+  "reroll": {
+    "registers": [
+      "safer",
+      "bolder"
+    ]
+  },
+  "buildPath": {
+    "value": "comp",
+    "toggle": true
+  },
+  "canon": true,
+  "canonCard": {
+    "label": "The category standard",
+    "thesis": "What this category ships, executed impeccably.",
+    "palette": [
+      "#ffffff",
+      "#111827",
+      "#2563eb"
+    ],
+    "materials": [
+      "clean grid",
+      "product photography"
+    ],
+    "viewport": "The arrangement a visitor expects, at full craft.",
+    "risk": "Indistinguishable from the competition by design.",
+    "comp": ".impeccable/mocks/decision/canon.webp"
+  },
+  "steer": true
+}

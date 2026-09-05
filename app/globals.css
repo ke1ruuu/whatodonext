@@ -1,26 +1,1593 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/* Appearance is a decision this app makes, not one the OS makes for it: the
+   toolbar has a light/dark switch and it sets `.dark` on <html>. Tailwind v4
+   defaults `dark:` to prefers-color-scheme, so without this line every
+   `dark:` utility in the app tracked the OS while the tokens tracked the
+   switch — and any surface still using them (the modals, the timeline) went
+   black-on-black the moment the two disagreed. */
+@custom-variant dark (&:where(.dark, .dark *));
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+/* ==========================================================================
+   MONOLITH — the visual world of What To Do Next
 
-@media (prefers-color-scheme: dark) {
+   Black and white, no third hue anywhere. The product's whole job is to make
+   one sentence unavoidable, so the page is mostly air, one sentence is
+   enormous, and everything else is 12–15px at a quiet grey. The expression
+   lives in the ratio between those two, not in ornament.
+
+   Reference: Apple's own monochrome register — SF, tight display tracking,
+   hairline separators running edge to edge, continuous-radius pills, and
+   exponential ease-out. Built for macOS at a desk, all day.
+   ========================================================================== */
+
+@layer base {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    /* --- GROUND ------------------------------------------------------------
+       Two grounds only: the page, and the recessed rail beside it. */
+    --bg: #ffffff;
+    --bg-sunken: #f5f5f7;
+    --bg-elevated: #ffffff;
+
+    /* --- MARK -------------------------------------------------------------
+       A three-step neutral ramp. Every step clears 4.5:1 on --bg, so
+       hierarchy never costs legibility. */
+    --fg: #1d1d1f;
+    --fg-secondary: #6e6e73; /* 5.4:1 */
+    --fg-tertiary: #86868b; /* 4.6:1 */
+
+    /* --- LINE AND FILL --------------------------------------------------- */
+    --separator: rgba(0, 0, 0, 0.09);
+    --separator-strong: rgba(0, 0, 0, 0.16);
+    --fill: rgba(0, 0, 0, 0.045);
+    --fill-hover: rgba(0, 0, 0, 0.075);
+    --fill-active: rgba(0, 0, 0, 0.11);
+    --scrim: rgba(0, 0, 0, 0.28);
+
+    /* --- DEPTH -----------------------------------------------------------
+       Offset plus soft blur, always. Nothing floats on a flat halo. */
+    --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.03), 0 3px 10px rgba(0, 0, 0, 0.045);
+    --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.05), 0 18px 40px -10px rgba(0, 0, 0, 0.16);
+    --shadow-3: 0 4px 12px rgba(0, 0, 0, 0.07), 0 40px 80px -20px rgba(0, 0, 0, 0.28);
+    --ring: rgba(0, 0, 0, 0.14);
+
+    /* --- FORM ------------------------------------------------------------ */
+    --r-xs: 6px;
+    --r-sm: 9px;
+    --r-md: 12px;
+    --r-lg: 18px;
+    --r-xl: 24px;
+    --r-pill: 999px;
+
+    /* --- MEASURE --------------------------------------------------------- */
+    --rail: 268px;
+    --dock-w: 3.25rem;
+    --dock-inset: 1rem;
+    --gutter: clamp(1.5rem, 4vw, 4.5rem);
+    --measure: 68ch;
+
+    /* --- TIME ------------------------------------------------------------
+       Exponential ease-out for everything that arrives; a soft overshoot
+       reserved for controls the pointer is touching. */
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-soft: cubic-bezier(0.32, 0.72, 0, 1);
+    --ease-over: cubic-bezier(0.22, 1, 0.36, 1);
+    --t-fast: 160ms;
+    --t-base: 260ms;
+    --t-slow: 480ms;
+
+    /* --- VOICE -----------------------------------------------------------
+       Real SF wherever the machine has it — this is a Mac app. Inter is the
+       self-hosted stand-in everywhere else, matched on metrics and grade. */
+    --font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+      var(--font-inter), "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+      var(--font-inter), "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --font-num: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  }
+
+  /* Dark is the same two values with their roles swapped, on true black —
+     the ground a Mac actually shows at night. Chosen for the use scene (a
+     desk, all day, often after dark), not for category habit. */
+  .dark {
+    --bg: #000000;
+    --bg-sunken: #101012;
+    --bg-elevated: #1a1a1c;
+
+    --fg: #f5f5f7;
+    --fg-secondary: #a1a1a6; /* 8.1:1 on black */
+    --fg-tertiary: #86868b; /* 5.6:1 on black */
+
+    --separator: rgba(255, 255, 255, 0.11);
+    --separator-strong: rgba(255, 255, 255, 0.2);
+    --fill: rgba(255, 255, 255, 0.06);
+    --fill-hover: rgba(255, 255, 255, 0.1);
+    --fill-active: rgba(255, 255, 255, 0.15);
+    --scrim: rgba(0, 0, 0, 0.55);
+
+    --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.4), 0 3px 10px rgba(0, 0, 0, 0.5);
+    --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.5), 0 18px 40px -10px rgba(0, 0, 0, 0.7);
+    --shadow-3: 0 4px 12px rgba(0, 0, 0, 0.6), 0 40px 80px -20px rgba(0, 0, 0, 0.8);
+    --ring: rgba(255, 255, 255, 0.26);
+  }
+
+  * {
+    border-color: var(--separator);
+  }
+
+  html {
+    background: var(--bg);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-text);
+    font-size: 0.9375rem; /* 15px — a Mac app's body size */
+    line-height: 1.55;
+    letter-spacing: -0.01em;
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: var(--fill-active);
+    color: var(--fg);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--fg);
+    outline-offset: 2px;
+    border-radius: var(--r-xs);
+  }
+
+  button {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  input,
+  textarea,
+  select {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+  }
+
+  /* Overlay scrollbars, the way the platform does them. */
+  ::-webkit-scrollbar {
+    width: 11px;
+    height: 11px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--separator-strong);
+    border-radius: var(--r-pill);
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--fg-tertiary);
+    background-clip: content-box;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* ==========================================================================
+   TYPE
+
+   Four steps and a caption. The gap between the display step and everything
+   under it is the whole design: one sentence at 5.5rem, the rest at 15px.
+   ========================================================================== */
+
+.type-display {
+  font-family: var(--font-display);
+  font-size: clamp(2.75rem, 6.2vw, 5.25rem);
+  font-weight: 700;
+  line-height: 0.98;
+  letter-spacing: -0.042em;
+  text-wrap: balance;
 }
+
+/* A display sentence broken into authored lines rather than browser ones.
+   `balanceLines()` in lib/ui.ts decides where the breaks go and each line is
+   its own block. Lines are still allowed to wrap — on a phone the display step
+   is wider than the column no matter where the break lands — so a narrow window
+   degrades to more lines instead of to a horizontal scrollbar. */
+.type-display-lines > span {
+  display: block;
+  text-wrap: balance;
+}
+
+.type-headline {
+  font-family: var(--font-display);
+  font-size: clamp(1.625rem, 3vw, 2.25rem);
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.028em;
+  text-wrap: balance;
+}
+
+.type-title {
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.016em;
+}
+
+.type-body {
+  font-size: 0.9375rem;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: -0.01em;
+}
+
+/* For prose that is genuinely read rather than scanned. */
+.type-read {
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  letter-spacing: -0.014em;
+  max-width: var(--measure);
+}
+
+.type-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--fg-secondary);
+}
+
+/* Sidebar and section heads — the one place this world sets small caps. */
+.type-eyebrow {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+}
+
+/* Digits that have to hold their column: counts, timers, durations. */
+.type-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.t-secondary {
+  color: var(--fg-secondary);
+}
+.t-tertiary {
+  color: var(--fg-tertiary);
+}
+
+/* ==========================================================================
+   LINE AND SURFACE
+   ========================================================================== */
+
+.hairline {
+  border-bottom: 1px solid var(--separator);
+}
+.hairline-t {
+  border-top: 1px solid var(--separator);
+}
+.hairline-r {
+  border-right: 1px solid var(--separator);
+}
+
+/* A separator that runs the full width of the column, edge to edge. */
+.divider {
+  height: 1px;
+  background: var(--separator);
+  border: 0;
+  margin: 0;
+}
+
+.panel {
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-1);
+}
+
+.sunken {
+  background: var(--bg-sunken);
+}
+
+/* The modal sheet. The backdrop takes the vibrancy — a specific native
+   effect — and the sheet itself stays opaque so its copy is never read
+   through moving content. */
+.scrim,
+.glass-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+
+.sheet-modal,
+.glass-modal {
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-3);
+  /* A sheet never runs past the window. Whatever overflows scrolls inside it,
+     so the actions at the bottom stay reachable on a laptop display. */
+  max-height: calc(100dvh - 4rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* A sheet whose head and actions stay put while the middle scrolls. */
+.sheet-modal.sheet-split,
+.glass-modal.sheet-split {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* ==========================================================================
+   SHELL
+
+   The rail and the column beside it. From 1024px up the rail is a real grid
+   column that can be put away; below that it is an overlay sheet. The column
+   width is what animates — the rail's contents keep their own width and are
+   clipped, so nothing inside reflows while it closes.
+   ========================================================================== */
+
+.app-shell {
+  min-height: 100dvh;
+}
+
+.app-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100dvh;
+}
+
+@media (min-width: 1024px) {
+  .app-shell {
+    display: grid;
+    grid-template-columns: calc(var(--rail) + 1.25rem) minmax(0, 1fr);
+    transition: grid-template-columns var(--t-base) var(--ease-soft);
+  }
+  .app-shell[data-rail="closed"] {
+    grid-template-columns: 0px minmax(0, 1fr);
+  }
+}
+
+.rail {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  padding: 0.875rem 0.25rem 0.875rem 0.875rem;
+  overflow: hidden;
+}
+
+.rail-inner {
+  display: flex;
+  flex-direction: column;
+  width: var(--rail);
+  height: 100%;
+  background: var(--bg-sunken);
+  border: 1px solid var(--separator);
+  border-radius: 1.25rem;
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.06), 0 0 0 1px var(--separator);
+  overflow: hidden;
+  transition: opacity var(--t-fast) var(--ease),
+    transform var(--t-base) var(--ease-soft);
+}
+
+/* On the way out it fades and drifts left a touch, so the eye reads it
+   leaving rather than being cropped. */
+.app-shell[data-rail="closed"] .rail-inner {
+  opacity: 0;
+  transform: translate3d(-24px, 0, 0);
+}
+
+/* ==========================================================================
+   CONTROLS
+   ========================================================================== */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  padding: 0.625rem 1.25rem;
+  font-size: 0.9375rem;
+  font-weight: 550;
+  letter-spacing: -0.012em;
+  white-space: nowrap;
+  transition: background-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), box-shadow var(--t-base) var(--ease),
+    transform var(--t-fast) var(--ease-over), opacity var(--t-fast) var(--ease);
+}
+
+.btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+.btn-primary {
+  background: var(--fg);
+  color: var(--bg);
+  box-shadow: var(--shadow-1);
+}
+.btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-2);
+}
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0) scale(0.978);
+  box-shadow: var(--shadow-1);
+}
+
+.btn-secondary {
+  background: var(--fill);
+  color: var(--fg);
+}
+.btn-secondary:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+.btn-secondary:active:not(:disabled) {
+  background: var(--fill-active);
+  transform: scale(0.978);
+}
+
+.btn-outline {
+  background: transparent;
+  color: var(--fg);
+  border-color: var(--separator-strong);
+}
+.btn-outline:hover:not(:disabled) {
+  background: var(--fill);
+}
+.btn-outline:active:not(:disabled) {
+  transform: scale(0.978);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--fg-secondary);
+  padding: 0.5rem 0.75rem;
+}
+.btn-ghost:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--fg);
+}
+.btn-ghost:active:not(:disabled) {
+  transform: scale(0.978);
+}
+
+.btn-sm {
+  padding: 0.4375rem 0.875rem;
+  font-size: 0.8125rem;
+}
+
+/* Square icon button — 32px, the macOS toolbar size. */
+.btn-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  transition: background-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-over);
+}
+.btn-icon:hover {
+  background: var(--fill);
+  color: var(--fg);
+}
+.btn-icon:active {
+  background: var(--fill-active);
+  transform: scale(0.94);
+}
+.btn-icon[aria-pressed="true"],
+.btn-icon[data-on="true"] {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+/* --- Segmented control: a recessed track, the selection a raised pill. --- */
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg-sunken);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--separator);
+}
+
+.segmented > button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg-secondary);
+  border-radius: calc(var(--r-sm) - 3px);
+  padding: 0.3125rem 0.6875rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: -0.008em;
+  white-space: nowrap;
+  transition: background-color var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease), box-shadow var(--t-base) var(--ease);
+}
+.segmented > button:hover {
+  color: var(--fg);
+}
+.segmented > button[aria-pressed="true"],
+.segmented > button[data-selected="true"] {
+  background: var(--bg-elevated);
+  color: var(--fg);
+  box-shadow: var(--shadow-1);
+}
+
+/* --- Text fields --- */
+.field {
+  width: 100%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  padding: 0.6875rem 0.875rem;
+  color: var(--fg);
+  transition: border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+.field::placeholder {
+  color: var(--fg-tertiary);
+}
+.field:focus {
+  outline: none;
+  border-color: var(--fg);
+  box-shadow: 0 0 0 3.5px var(--ring);
+}
+
+/* --- The check. A circle that fills, with a real drawn tick. --- */
+.check {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  flex: none;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--separator-strong);
+  background: transparent;
+  transition: background-color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-over);
+}
+.check:hover {
+  border-color: var(--fg-secondary);
+}
+.check:active {
+  transform: scale(0.9);
+}
+.check[data-checked="true"] {
+  background: var(--fg);
+  border-color: var(--fg);
+}
+.check[data-checked="true"]::after {
+  content: "";
+  width: 0.4375rem;
+  height: 0.25rem;
+  border-left: 1.75px solid var(--bg);
+  border-bottom: 1.75px solid var(--bg);
+  transform: rotate(-45deg) translate(0.5px, -1px);
+}
+
+/* --- A row in a list. 40px minimum, hover fill, hairline beneath. --- */
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--r-sm);
+  transition: background-color var(--t-fast) var(--ease);
+}
+.row:hover {
+  background: var(--fill);
+}
+.row[aria-current="true"],
+.row[data-selected="true"] {
+  background: var(--fill-hover);
+}
+
+/* Struck-through, for work that is done. */
+.done-text {
+  color: var(--fg-tertiary);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--fg-tertiary);
+}
+
+/* A small neutral tag. Never a coloured pill. */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--fg-secondary);
+  font-size: 0.6875rem;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+/* A determinate bar. One line, no ring, no gradient. The fill is scaled on
+   the compositor rather than animated on width, so a sidebar of them stays
+   smooth while the list is scrolling. */
+.meter {
+  height: 3px;
+  border-radius: var(--r-pill);
+  background: var(--fill-active);
+  overflow: hidden;
+}
+.meter > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--fg);
+  transform-origin: left center;
+  transition: transform var(--t-slow) var(--ease);
+  will-change: transform;
+}
+
+/* Keyboard hint. */
+.kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.25rem;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  color: var(--fg-secondary);
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  line-height: 1;
+}
+
+/* ==========================================================================
+   MOTION
+
+   One authored moment: the next action settles onto the page out of a soft
+   blur while its meta follows a beat behind. Everything else is a state
+   transition on an already-visible element.
+   ========================================================================== */
+
+@keyframes settle {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* The moment. */
+.animate-settle {
+  animation: settle var(--t-slow) var(--ease) both;
+}
+
+/* Legacy names the rest of the app already calls, re-voiced in this system
+   so every surface arrives on the same easing. */
+.animate-fade-in {
+  animation: fade-in var(--t-base) var(--ease) both;
+}
+.animate-entrance,
+.animate-slide-up-fade {
+  animation: rise var(--t-base) var(--ease) both;
+}
+.animate-slide-left-fade {
+  animation: slide-in-left var(--t-base) var(--ease) both;
+}
+.animate-pop-in,
+.animate-scale-in {
+  animation: pop var(--t-base) var(--ease-over) both;
+}
+.animate-progress-grow {
+  animation: grow var(--t-slow) var(--ease) both;
+  transform-origin: left center;
+}
+
+/* Children arrive in sequence, 60ms apart. */
+.stagger > * {
+  animation: rise var(--t-base) var(--ease) both;
+}
+.stagger > *:nth-child(1) {
+  animation-delay: 0ms;
+}
+.stagger > *:nth-child(2) {
+  animation-delay: 55ms;
+}
+.stagger > *:nth-child(3) {
+  animation-delay: 110ms;
+}
+.stagger > *:nth-child(4) {
+  animation-delay: 165ms;
+}
+.stagger > *:nth-child(5) {
+  animation-delay: 220ms;
+}
+.stagger > *:nth-child(n + 6) {
+  animation-delay: 275ms;
+}
+
+.transition-smooth {
+  transition: background-color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    box-shadow var(--t-base) var(--ease), opacity var(--t-fast) var(--ease),
+    transform var(--t-base) var(--ease);
+}
+
+.hover-lift {
+  transition: transform var(--t-base) var(--ease),
+    box-shadow var(--t-base) var(--ease);
+}
+.hover-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-2);
+}
+
+.active-scale:active {
+  transform: scale(0.978);
+}
+
+/* --- Appearance, swept from the switch -------------------------------------
+   The light/dark switch does not flip the page, it opens the new appearance
+   out of itself: `lib/themeTransition.ts` grows a circle from the centre of
+   the button that was pressed until it clears the furthest corner.
+
+   Three things have to be taken away from the browser first. Its default
+   cross-fade, which would run at the same time as the reveal and read as a
+   dip to grey. Its `plus-lighter` blending, which is right for two fading
+   images and wrong for two opaque grounds — white over black through
+   plus-lighter is a flash. And the isolation that blending needs. What is
+   left is the old appearance sitting still while the new one is uncovered
+   over the top of it, which is the whole effect.
+
+   The reveal covers the viewport, so the overlay must not eat the clicks that
+   land on it while the sweep is running. */
+::view-transition-image-pair(root) {
+  isolation: auto;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 0;
+}
+
+::view-transition-new(root) {
+  z-index: 1;
+}
+
+::view-transition {
+  pointer-events: none;
+}
+
+/* The sun and the moon are the same button, so the swap is turned rather than
+   cut — the icon arrives out of the same corner the sweep leaves from. Keyed
+   on the appearance in React, so a remount replays it. Timed under the sweep
+   and on the same soft curve, so the two are one gesture and not two. */
+.theme-icon-swap {
+  display: inline-flex;
+  animation: theme-icon-in 760ms var(--ease-soft) both;
+}
+
+@keyframes theme-icon-in {
+  from {
+    opacity: 0;
+    transform: rotate(-100deg) scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* The `*` rule below cannot reach the transition pseudo-elements, and the
+     reveal is skipped in JS anyway — this is the belt to that pair of braces. */
+  ::view-transition-old(root),
+  ::view-transition-new(root),
+  ::view-transition-group(root) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
+  .theme-icon-swap {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-settle,
+  .animate-fade-in,
+  .animate-entrance,
+  .animate-slide-up-fade,
+  .animate-slide-left-fade,
+  .animate-pop-in,
+  .animate-scale-in,
+  .stagger > * {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+  }
+  .hover-lift:hover,
+  .btn-primary:hover:not(:disabled) {
+    transform: none;
+  }
+  .app-shell,
+  .rail-inner {
+    transition: none !important;
+  }
+  .app-shell[data-rail="closed"] .rail-inner {
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   CONVERSATION
+   The goal interview at /new. Creating a goal used to be eight form fields in
+   a modal; it is now one question at a time. The layout borrows the shape of
+   a chat because that shape is honest about the pacing — but the agent turns
+   are plain prose on the page, not bubbles, so the reading column stays a
+   reading column and only the visitor's own words get a container.
+   ========================================================================== */
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+.chat-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+}
+
+.chat-col {
+  width: 100%;
+  max-width: 44rem;
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 5vw, 2rem);
+}
+
+/* An agent turn is prose: no bubble, no avatar, nothing between the words and
+   the page. A visitor turn is a quiet fill, right-aligned and narrower, so the
+   two sides of the exchange read differently without a second colour. */
+.turn-agent {
+  max-width: var(--measure);
+}
+
+.turn-user {
+  margin-left: auto;
+  max-width: min(88%, 32rem);
+  background: var(--fill);
+  border-radius: var(--r-lg);
+  padding: 0.5rem 0.9375rem;
+}
+
+.dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.5rem;
+}
+
+.dots > span {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--r-pill);
+  background: var(--fg-tertiary);
+  animation: dot 1.25s var(--ease) infinite;
+}
+
+.dots > span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.dots > span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes dot {
+  0%,
+  65%,
+  100% {
+    opacity: 0.3;
+    transform: translate3d(0, 0, 0);
+  }
+  32% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0);
+  }
+}
+
+/* The composer holds the bottom of the window. The fade above it is the only
+   thing standing between the last message and the input — a hairline here
+   would read as a footer, and this is not a footer. */
+.composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  flex: none;
+  background: var(--bg);
+  padding-block: 0.5rem 1.5rem;
+}
+
+.composer::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: 2.5rem;
+  background: linear-gradient(to top, var(--bg), transparent);
+  pointer-events: none;
+}
+
+.composer-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  padding: 0.4375rem 0.4375rem 0.4375rem 1rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-1);
+  transition: border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+
+.composer-box:focus-within {
+  border-color: var(--ring);
+  box-shadow: var(--shadow-2);
+}
+
+.composer-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 40vh;
+  padding-block: 0.4375rem;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+}
+
+.composer-input::placeholder {
+  color: var(--fg-tertiary);
+}
+
+.send {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--r-pill);
+  background: var(--fg);
+  color: var(--bg);
+  cursor: pointer;
+  transition: opacity var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease-over);
+}
+
+.send:disabled {
+  opacity: 0.24;
+  cursor: default;
+}
+
+.send:not(:disabled):hover {
+  transform: scale(1.06);
+}
+
+.send:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+/* Suggested answers. A chip is an answer you can tap instead of type — never
+   a filter, never a label. Tapping one sends it as your turn. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.8125rem;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-pill);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease-over);
+}
+
+.chip:hover {
+  background: var(--fill-hover);
+  border-color: var(--ring);
+}
+
+.chip:active {
+  transform: scale(0.97);
+}
+
+.chip[data-suggested="true"] {
+  background: var(--fill);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-scroll {
+    scroll-behavior: auto;
+  }
+  .dots > span {
+    animation: none;
+    opacity: 0.55;
+  }
+  .send:not(:disabled):hover,
+  .send:not(:disabled):active,
+  .chip:active {
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   DOCK
+   The toolbar came off the top edge and stood up on the right: a floating
+   capsule, inset from the window on all sides, holding every window-level
+   control in one reachable column. A horizontal bar spends the scarce axis —
+   vertical height is what a 16:10 Mac display has least of, and a top bar
+   takes 52px of it from every screen. This takes none.
+   ========================================================================== */
+
+.dock {
+  position: fixed;
+  right: var(--dock-inset);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.125rem;
+  width: var(--dock-w);
+  padding: 0.4375rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-2);
+}
+
+.dock-btn {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: var(--r-md);
+  color: var(--fg);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease-over);
+}
+
+.dock-btn:hover {
+  background: var(--fill-hover);
+}
+
+.dock-btn:active {
+  background: var(--fill-active);
+  transform: scale(0.94);
+}
+
+/* A pressed panel control reads as "the panel is showing", the way the
+   platform's own sidebar buttons do. */
+.dock-btn[aria-pressed="true"] {
+  background: var(--fill);
+}
+
+.dock-primary,
+.dock-primary:hover,
+.dock-primary:active {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.dock-primary:hover {
+  opacity: 0.86;
+}
+
+.dock-sep {
+  width: 1.25rem;
+  height: 1px;
+  margin-block: 0.3125rem;
+  background: var(--separator);
+}
+
+/* The streak had a chip in the old toolbar. Here it rides the analytics
+   button as a count, because that is the button it sends you to. */
+.dock-badge {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.0625rem;
+  height: 1.0625rem;
+  padding-inline: 0.1875rem;
+  border: 2px solid var(--bg-elevated);
+  border-radius: var(--r-pill);
+  background: var(--fg);
+  color: var(--bg);
+  font-family: var(--font-num);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+/* Content keeps clear of the capsule instead of sliding under it. */
+.dock-inset {
+  padding-right: calc(var(--dock-w) + var(--dock-inset) * 2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-btn:active {
+    transform: none;
+  }
+}
+
+/* The identity mark in the sidebar footer. A letter, not a photo — there is no
+   account to pull an image from, and a generic silhouette says less than an
+   initial does. */
+.avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  border: 1px solid var(--separator);
+  color: var(--fg-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* Clerk hands back a square-ish avatar, but not always square. */
+img.avatar {
+  object-fit: cover;
+}
+
+/* On a phone the capsule and its clearance both come in, so a 375px viewport
+   does not spend a sixth of its width on chrome. */
+@media (max-width: 640px) {
+  :root {
+    --dock-w: 3rem;
+    --dock-inset: 0.5rem;
+  }
+  .dock {
+    padding: 0.3125rem;
+  }
+  .dock-btn {
+    width: 2.125rem;
+    height: 2.125rem;
+  }
+}
+
+/* ==========================================================================
+   LANDING
+   The public page at /. Same world as the app, one register louder: the
+   product's own decision is the hero, and the arithmetic behind it is printed
+   underneath as a receipt. Reference is a Notion-style marketing sequence —
+   slim nav, one statement, a real product surface, numbered movements, a spec
+   sheet, a closing line — set entirely in this system's black and white.
+
+   Nothing here is a card. Sections are separated by hairlines that run the
+   full width of the window, the way the app's own lists are.
+   ========================================================================== */
+
+.lp-col {
+  width: 100%;
+  max-width: 78rem;
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+/* Section rhythm. The air is the design, so it is generous and it scales. */
+.lp-section {
+  padding-block: clamp(4.5rem, 11vh, 9rem);
+}
+
+.lp-section-tight {
+  padding-block: clamp(3rem, 7vh, 5.5rem);
+}
+
+/* A rule that runs edge to edge of the window, not of the column. */
+.lp-rule {
+  height: 1px;
+  background: var(--separator);
+}
+
+/* Scroll reveal lives in Framer Motion now — see components/motion/primitives.tsx.
+   The gesture is unchanged (content arriving out of a soft blur, once) but it is
+   authored in one place and can be sequenced, which CSS transitions could not do. */
+
+/* --- The oversized numeral that heads each movement ------------------- */
+.lp-numeral {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(2.25rem, 5vw, 3.75rem);
+  font-weight: 600;
+  line-height: 0.9;
+  letter-spacing: -0.05em;
+  color: var(--fg-tertiary);
+}
+
+/* --- The ledger -------------------------------------------------------
+   Every action the engine considered, in roadmap order, each with the score
+   your constraints give it. The chosen row goes solid; the rest stay quiet.
+   Order never changes — the roadmap is the roadmap — so only the weights
+   move, which is exactly what changing your constraints does. */
+.lp-ledger {
+  display: grid;
+  gap: 0;
+}
+
+.lp-ledger-row {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) 3.25rem;
+  align-items: center;
+  gap: 0.875rem;
+  padding-block: 0.5625rem;
+  border-bottom: 1px solid var(--separator);
+  color: var(--fg-tertiary);
+  transition: color var(--t-base) var(--ease), opacity var(--t-base) var(--ease);
+}
+
+@media (min-width: 640px) {
+  .lp-ledger-row {
+    grid-template-columns: 1.5rem minmax(0, 1fr) 6rem 3.25rem;
+  }
+}
+
+.lp-ledger-row[data-chosen="true"] {
+  color: var(--fg);
+}
+
+/* Ineligible under the current constraints — still listed, because the app
+   lists it too, but visibly out of the running. */
+.lp-ledger-row[data-out="true"] {
+  opacity: 0.42;
+}
+
+/* The score bar. Same 3px determinate bar the sidebar uses, but the fill is
+   driven by Framer Motion rather than CSS — so `transform` is deliberately not
+   in the transition below. A CSS transition here would interpolate toward every
+   frame the spring writes, and the bar would lag behind its own animation. */
+.lp-bar {
+  height: 3px;
+  border-radius: var(--r-pill);
+  background: var(--fill-active);
+  overflow: hidden;
+}
+
+.lp-bar > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--fg-tertiary);
+  transform-origin: left center;
+  transition: background-color var(--t-base) var(--ease);
+  will-change: transform;
+}
+
+/* Same reasoning for the one quoted `.meter` on this page: the app's meters
+   animate on a CSS transition, this one is animated by a spring, so the
+   transition has to get out of the way. Scoped so the app's are untouched. */
+.lp-meter-grow {
+  transition: none;
+}
+
+.lp-ledger-row[data-chosen="true"] .lp-bar > span {
+  background: var(--fg);
+}
+
+/* --- The receipt ------------------------------------------------------
+   The scoring, printed. Tabular figures in a column that holds, hairlines
+   between the terms, and the total on a stronger rule. */
+.lp-receipt {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.lp-receipt td {
+  padding-block: 0.4375rem;
+  border-bottom: 1px solid var(--separator);
+  vertical-align: baseline;
+}
+
+.lp-receipt td:last-child {
+  width: 4.5rem;
+  text-align: right;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.lp-receipt tr:last-child td {
+  border-bottom: 0;
+  border-top: 1px solid var(--separator-strong);
+  padding-top: 0.625rem;
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* --- A specimen of real product surface -------------------------------
+   Small fragments of the app quoted inline: a chat turn, a task row, a
+   timer. Recessed ground, hairline, no shadow — a quotation, not a card. */
+.lp-specimen {
+  background: var(--bg-sunken);
+  border: 1px solid var(--separator);
+  border-radius: var(--r-lg);
+  padding: clamp(1rem, 2.5vw, 1.5rem);
+}
+
+/* The timer face. The one place on this page digits are set large. */
+.lp-timer {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(2.5rem, 6vw, 3.5rem);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+/* --- The hero sentence ------------------------------------------------
+   The answer is set in two or three authored lines, each one cropped so it can
+   rise out of its own edge. Two things have to be true for that to work: the
+   crop must clear the descenders (padding, pulled back out of the layout by an
+   equal negative margin, so the leading stays at 0.98), and the block must
+   reserve its full three lines whether or not this particular answer uses them
+   — otherwise the controls, the buttons and the fold all move every time the
+   sentence changes, which is several times a minute on this page. */
+.lp-headline {
+  min-height: calc(3 * 0.98em);
+}
+
+.lp-headline > span {
+  overflow: hidden;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+}
+
+/* --- The door ---------------------------------------------------------
+   A slow highlight crossing the primary button. The sweep is drawn in
+   `currentColor`, which on `.btn-primary` is the ground colour — white on the
+   black button in light appearance, black on the white one in dark — so the
+   page never gains a hue it does not own. It travels for the first half of the
+   cycle and rests off-screen for the second, because a highlight that never
+   stops reads as a loading state. */
+.cta-shine {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.cta-shine::after {
+  content: "";
+  position: absolute;
+  top: -60%;
+  bottom: -60%;
+  left: -35%;
+  width: 42%;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    transparent,
+    currentColor,
+    transparent
+  );
+  opacity: 0.22;
+  transform: translateX(-160%) skewX(-16deg);
+  animation: cta-sheen 5.4s var(--ease) infinite;
+}
+
+@keyframes cta-sheen {
+  0% {
+    transform: translateX(-160%) skewX(-16deg);
+  }
+  46%,
+  100% {
+    transform: translateX(420%) skewX(-16deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Framer Motion handles the rest via <MotionConfig reducedMotion="user">. */
+  .lp-bar > span {
+    transition: none;
+  }
+  .cta-shine::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/* Fragments of the app quoted on the landing page for illustration. They are
+   built from the real control classes so they cannot drift from the product,
+   which also means they would answer the pointer if allowed to. They are not
+   live, so they do not. */
+.lp-inert {
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ==========================================================================
+   CUSTOM ROUTE CURSORS
+   - /app, /hub (authenticated workspace): Architect / Drafting Pencil cursor
+   - / (landing page): Decision target crosshair cursor
+   - /sign-in, /sign-up (authentication): Passkey / Security Key cursor
+   ========================================================================== */
+
+/* 1. Pencil Cursor Mode (/app & /hub) */
+.cursor-mode-pencil,
+.cursor-mode-pencil * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 2px 3px rgba(0,0,0,0.6))'%3E%3Cpath d='M7 25L23.5 8.5l3 3L10 28l-6 1 3-4z' fill='%2318181b' stroke='%23ffffff' stroke-width='1.4' stroke-linejoin='round'/%3E%3Cpath d='M7 25l-3 4 4-1z' fill='%23e4e4e7' stroke='%23ffffff' stroke-width='0.8'/%3E%3Cpolygon points='4,29 6,28.5 5,27.5' fill='%23000000'/%3E%3Ccircle cx='4' cy='28.5' r='1' fill='%23ffffff'/%3E%3Cpath d='M23.5 8.5l2-2a2.12 2.12 0 0 1 3 3l-2 2-3-3z' fill='%2327272a' stroke='%23ffffff' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E") 4 28, auto !important;
+}
+
+.cursor-mode-pencil a,
+.cursor-mode-pencil button,
+.cursor-mode-pencil [role='button'],
+.cursor-mode-pencil input,
+.cursor-mode-pencil textarea,
+.cursor-mode-pencil select {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 2px 4px rgba(0,0,0,0.7))'%3E%3Cpath d='M6 24L24 6l3 3L9 27l-6 1 3-4z' fill='%23000000' stroke='%23ffffff' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M6 24l-3 4 4-1z' fill='%23ffffff'/%3E%3Ccircle cx='3' cy='28' r='1.2' fill='%23ffffff' stroke='%23000000' stroke-width='0.5'/%3E%3Cpath d='M24 6l2-2a2.12 2.12 0 0 1 3 3l-2 2-3-3z' fill='%23ffffff' stroke='%23000000' stroke-width='1'/%3E%3C/g%3E%3C/svg%3E") 3 28, pointer !important;
+}
+
+/* 2. Precision Decision Target Cursor Mode (Landing Page /) */
+.cursor-mode-crosshair,
+.cursor-mode-crosshair * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 1px 2px rgba(0,0,0,0.6))'%3E%3Ccircle cx='16' cy='16' r='8' stroke='%23ffffff' stroke-width='1.2' stroke-dasharray='3 2' fill='none'/%3E%3Ccircle cx='16' cy='16' r='8' stroke='%23000000' stroke-width='0.6' fill='none'/%3E%3Ccircle cx='16' cy='16' r='2' fill='%23ffffff' stroke='%23000000' stroke-width='0.8'/%3E%3Cline x1='16' y1='3' x2='16' y2='6' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round'/%3E%3Cline x1='16' y1='26' x2='16' y2='29' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round'/%3E%3Cline x1='3' y1='16' x2='6' y2='16' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round'/%3E%3Cline x1='26' y1='16' x2='29' y2='16' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E") 16 16, crosshair !important;
+}
+
+.cursor-mode-crosshair a,
+.cursor-mode-crosshair button,
+.cursor-mode-crosshair [role='button'],
+.cursor-mode-crosshair input,
+.cursor-mode-crosshair select {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 2px 4px rgba(0,0,0,0.7))'%3E%3Ccircle cx='16' cy='16' r='10' stroke='%23ffffff' stroke-width='1.6' fill='rgba(255,255,255,0.1)'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23ffffff' stroke='%23000000' stroke-width='1'/%3E%3Cline x1='16' y1='2' x2='16' y2='5' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3Cline x1='16' y1='27' x2='16' y2='30' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3Cline x1='2' y1='16' x2='5' y2='16' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3Cline x1='27' y1='16' x2='30' y2='16' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E") 16 16, pointer !important;
+}
+
+/* 3. Passkey / Key Cursor Mode (/sign-in & /sign-up) */
+.cursor-mode-auth,
+.cursor-mode-auth * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 2px 4px rgba(0,0,0,0.6))'%3E%3Ccircle cx='9' cy='9' r='6' fill='%2318181b' stroke='%23ffffff' stroke-width='1.4'/%3E%3Ccircle cx='9' cy='9' r='2.2' fill='%23ffffff'/%3E%3Cpath d='M13.5 13.5L25 25l-2 2-1.5-1.5-2 2-1.5-1.5-2 2-2.5-2.5 10.5-10.5' fill='%2318181b' stroke='%23ffffff' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E") 4 4, auto !important;
+}
+
+.cursor-mode-auth a,
+.cursor-mode-auth button,
+.cursor-mode-auth [role='button'],
+.cursor-mode-auth input,
+.cursor-mode-auth select {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 2px 5px rgba(0,0,0,0.8))'%3E%3Ccircle cx='9' cy='9' r='6.5' fill='%23ffffff' stroke='%23000000' stroke-width='1.5'/%3E%3Ccircle cx='9' cy='9' r='2.5' fill='%23000000'/%3E%3Cpath d='M13.5 13.5L25 25l-2 2-1.5-1.5-2 2-1.5-1.5-2 2-2.5-2.5 10.5-10.5' fill='%23ffffff' stroke='%23000000' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E") 4 4, pointer !important;
+}
+
