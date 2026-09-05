@@ -10,7 +10,7 @@ web
 Existing Next.js 16.3.2 application using React 19, TypeScript, Tailwind CSS v4, and Lucide React icons.
 
 ## Users
-Productivity-focused individuals who struggle with decision fatigue and task paralysis. Users enter ambitious goals and need help breaking them into actionable, focused next steps. The app serves daily task selection and focus mode for sustained concentration.
+Three audiences, and only these three: software engineers and technical creators shipping systems and side-projects; solo founders and indie hackers launching and growing a product; and computer science and technology students mastering technical subjects. All of them struggle with decision fatigue and task paralysis — they enter ambitious goals and need help breaking them into actionable, focused next steps. The app serves daily task selection and focus mode for sustained concentration. Goals outside these audiences (fitness training, creative writing, general life habits) are declined at intake rather than planned badly.
 
 ## Product Purpose
 What To Do Next helps users eliminate decision fatigue by automatically decomposing goals into structured milestones and prioritized tasks. It identifies the single highest-leverage next action based on context (time available, energy level, task prerequisites) and provides a focused timer mode for deep work. Success means users ship work consistently by reducing friction between intention and action.

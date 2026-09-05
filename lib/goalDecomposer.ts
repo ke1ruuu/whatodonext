@@ -1,85 +1,9 @@
 import { Goal, GoalCategory, Milestone, TaskItem } from '@/types';
+import { detectCategory, getCategoryColor } from './categories';
 
 // Helper to generate unique IDs
 export function generateId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 7)}`;
-}
-
-// Determine likely category from prompt text
-export function detectCategory(prompt: string): GoalCategory {
-  const p = prompt.toLowerCase();
-  if (
-    p.includes('run') ||
-    p.includes('km') ||
-    p.includes('mile') ||
-    p.includes('marathon') ||
-    p.includes('jog') ||
-    p.includes('gym') ||
-    p.includes('workout') ||
-    p.includes('diet') ||
-    p.includes('health') ||
-    p.includes('weight') ||
-    p.includes('sleep') ||
-    p.includes('fitness') ||
-    p.includes('cardio')
-  ) {
-    return 'health';
-  }
-  if (
-    p.includes('code') ||
-    p.includes('app') ||
-    p.includes('software') ||
-    p.includes('dev') ||
-    p.includes('api') ||
-    p.includes('tech') ||
-    p.includes('website') ||
-    p.includes('ios') ||
-    p.includes('swift') ||
-    p.includes('react') ||
-    p.includes('next.js') ||
-    p.includes('database')
-  ) {
-    return 'tech';
-  }
-  if (
-    p.includes('saas') ||
-    p.includes('launch') ||
-    p.includes('business') ||
-    p.includes('revenue') ||
-    p.includes('market') ||
-    p.includes('sales') ||
-    p.includes('pricing') ||
-    p.includes('stripe') ||
-    p.includes('client') ||
-    p.includes('customer')
-  ) {
-    return 'business';
-  }
-  if (
-    p.includes('write') ||
-    p.includes('book') ||
-    p.includes('blog') ||
-    p.includes('article') ||
-    p.includes('essay') ||
-    p.includes('newsletter') ||
-    p.includes('publish') ||
-    p.includes('novel') ||
-    p.includes('chapter')
-  ) {
-    return 'writing';
-  }
-  if (
-    p.includes('learn') ||
-    p.includes('course') ||
-    p.includes('study') ||
-    p.includes('read') ||
-    p.includes('master') ||
-    p.includes('exam') ||
-    p.includes('certification')
-  ) {
-    return 'learning';
-  }
-  return 'life';
 }
 
 // Generate smart title from prompt
@@ -102,7 +26,7 @@ export function decomposeGoalPrompt(prompt: string, categoryOverride?: GoalCateg
   const targetDays = daysOverride || 14;
   const targetDate = new Date(now.getTime() + targetDays * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
-  const milestonesData = generateDynamicMilestones(title, prompt, goalId, category);
+  const milestonesData = generateDynamicMilestones(title, goalId);
 
   const goal: Goal = {
     id: goalId,
@@ -178,18 +102,7 @@ export function createManualGoal(
   };
 }
 
-function getCategoryColor(category: GoalCategory): string {
-  switch (category) {
-    case 'tech': return 'from-blue-500 to-indigo-600';
-    case 'business': return 'from-amber-500 to-orange-600';
-    case 'health': return 'from-emerald-500 to-teal-600';
-    case 'writing': return 'from-purple-500 to-pink-600';
-    case 'learning': return 'from-sky-500 to-cyan-600';
-    case 'life': return 'from-rose-500 to-red-600';
-  }
-}
-
-function generateDynamicMilestones(title: string, prompt: string, goalId: string, category: GoalCategory): Milestone[] {
+function generateDynamicMilestones(title: string, goalId: string): Milestone[] {
   const m1Id = generateId('m1');
   const m2Id = generateId('m2');
   const m3Id = generateId('m3');
@@ -201,231 +114,7 @@ function generateDynamicMilestones(title: string, prompt: string, goalId: string
   const t3_1 = generateId('t3-1');
   const t3_2 = generateId('t3-2');
 
-  if (category === 'health') {
-    return [
-      {
-        id: m1Id,
-        goalId,
-        title: 'Phase 1: Baseline Assessment & Gear Preparation',
-        description: `Establish baseline fitness and prepare athletic gear for ${title}`,
-        order: 1,
-        isCompleted: false,
-        tasks: [
-          {
-            id: t1_1,
-            milestoneId: m1Id,
-            goalId,
-            title: `Execute easy aerobic baseline assessment for "${title}"`,
-            description: 'Run/exercise at conversational pace to establish baseline heart rate and pacing.',
-            estimatedMinutes: 30,
-            energyLevel: 'low',
-            context: 'quick_win',
-            isCompleted: false,
-            order: 1,
-          },
-          {
-            id: t1_2,
-            milestoneId: m1Id,
-            goalId,
-            title: `Prepare footwear, hydration strategy, and training route`,
-            description: 'Inspect shoes and map out safe distance loops with hydration points.',
-            estimatedMinutes: 20,
-            energyLevel: 'low',
-            context: 'admin',
-            isCompleted: false,
-            order: 2,
-            prerequisites: [t1_1],
-          },
-        ],
-      },
-      {
-        id: m2Id,
-        goalId,
-        title: 'Phase 2: Progressive Distance & Interval Conditioning',
-        description: `Build stamina, speed endurance, and milestone distances`,
-        order: 2,
-        isCompleted: false,
-        tasks: [
-          {
-            id: t2_1,
-            milestoneId: m2Id,
-            goalId,
-            title: `Execute interval tempo conditioning session for "${title}"`,
-            description: 'High tempo repeat intervals with active recovery to increase lactate threshold.',
-            estimatedMinutes: 45,
-            energyLevel: 'high',
-            context: 'deep_work',
-            isCompleted: false,
-            order: 1,
-            prerequisites: [t1_2],
-          },
-          {
-            id: t2_2,
-            milestoneId: m2Id,
-            goalId,
-            title: `Execute intermediate long-distance endurance training`,
-            description: 'Steady endurance run pushing toward target volume.',
-            estimatedMinutes: 60,
-            energyLevel: 'high',
-            context: 'deep_work',
-            isCompleted: false,
-            order: 2,
-            prerequisites: [t2_1],
-          },
-        ],
-      },
-      {
-        id: m3Id,
-        goalId,
-        title: 'Phase 3: Peak Distance Challenge & Recovery',
-        description: `Complete target distance and execute recovery regimen`,
-        order: 3,
-        isCompleted: false,
-        tasks: [
-          {
-            id: t3_1,
-            milestoneId: m3Id,
-            goalId,
-            title: `Execute peak target distance run for "${title}"`,
-            description: 'Pace evenly from start to finish and conquer the target distance.',
-            estimatedMinutes: 90,
-            energyLevel: 'high',
-            context: 'deep_work',
-            isCompleted: false,
-            order: 1,
-            prerequisites: [t2_2],
-          },
-          {
-            id: t3_2,
-            milestoneId: m3Id,
-            goalId,
-            title: `Post-run recovery stretching, electrolyte hydration, and log metrics`,
-            description: 'Log completion time and pace metrics to celebrate progress.',
-            estimatedMinutes: 20,
-            energyLevel: 'low',
-            context: 'quick_win',
-            isCompleted: false,
-            order: 2,
-            prerequisites: [t3_1],
-          },
-        ],
-      },
-    ];
-  }
-
-  if (category === 'writing') {
-    return [
-      {
-        id: m1Id,
-        goalId,
-        title: 'Phase 1: Thesis, Outline & Research',
-        description: `Define narrative structure and key points for ${title}`,
-        order: 1,
-        isCompleted: false,
-        tasks: [
-          {
-            id: t1_1,
-            milestoneId: m1Id,
-            goalId,
-            title: `Draft structural outline and core thesis for "${title}"`,
-            description: 'Outline key sections and main arguments.',
-            estimatedMinutes: 30,
-            energyLevel: 'medium',
-            context: 'creative',
-            isCompleted: false,
-            order: 1,
-          },
-          {
-            id: t1_2,
-            milestoneId: m1Id,
-            goalId,
-            title: `Gather references, citations, and supporting stories`,
-            description: 'Collect key quotes and data points.',
-            estimatedMinutes: 20,
-            energyLevel: 'low',
-            context: 'research',
-            isCompleted: false,
-            order: 2,
-            prerequisites: [t1_1],
-          },
-        ],
-      },
-      {
-        id: m2Id,
-        goalId,
-        title: 'Phase 2: Focused Draft Writing Sprint',
-        description: `Write the full rough draft from start to finish`,
-        order: 2,
-        isCompleted: false,
-        tasks: [
-          {
-            id: t2_1,
-            milestoneId: m2Id,
-            goalId,
-            title: `Write the complete rough draft for "${title}"`,
-            description: 'Channel focus into uninterrupted drafting.',
-            estimatedMinutes: 60,
-            energyLevel: 'high',
-            context: 'deep_work',
-            isCompleted: false,
-            order: 1,
-            prerequisites: [t1_2],
-          },
-          {
-            id: t2_2,
-            milestoneId: m2Id,
-            goalId,
-            title: `Execute developmental edit and tighten paragraph flow`,
-            description: 'Cut fluff, clarify points, and sharpen voice.',
-            estimatedMinutes: 45,
-            energyLevel: 'medium',
-            context: 'deep_work',
-            isCompleted: false,
-            order: 2,
-            prerequisites: [t2_1],
-          },
-        ],
-      },
-      {
-        id: m3Id,
-        goalId,
-        title: 'Phase 3: Line Proofreading & Publishing',
-        description: `Polish prose and share final piece`,
-        order: 3,
-        isCompleted: false,
-        tasks: [
-          {
-            id: t3_1,
-            milestoneId: m3Id,
-            goalId,
-            title: `Final proofreading and typography check for "${title}"`,
-            description: 'Catch grammar errors and format clean headings.',
-            estimatedMinutes: 25,
-            energyLevel: 'medium',
-            context: 'creative',
-            isCompleted: false,
-            order: 1,
-            prerequisites: [t2_2],
-          },
-          {
-            id: t3_2,
-            milestoneId: m3Id,
-            goalId,
-            title: `Publish or submit completed piece and log celebration`,
-            description: 'Ship to your audience or submit to platform.',
-            estimatedMinutes: 15,
-            energyLevel: 'low',
-            context: 'quick_win',
-            isCompleted: false,
-            order: 2,
-            prerequisites: [t3_1],
-          },
-        ],
-      },
-    ];
-  }
-
-  // Default: Tech / Standard
+  // Persona-neutral sequence — reads correctly for tech, business, and learning alike.
   return [
     {
       id: m1Id,
@@ -545,7 +234,7 @@ export function breakDownTask(task: TaskItem): TaskItem[] {
       milestoneId: task.milestoneId,
       goalId: task.goalId,
       title: `Step 1: Prep for "${shortTitle}"`,
-      description: 'Remove distractions, prepare gear or workspace, and outline initial moves.',
+      description: 'Remove distractions, prepare your workspace, and outline initial moves.',
       estimatedMinutes: 5,
       energyLevel: 'low',
       context: 'quick_win',
@@ -558,7 +247,7 @@ export function breakDownTask(task: TaskItem): TaskItem[] {
       milestoneId: task.milestoneId,
       goalId: task.goalId,
       title: `Step 2: Core effort on "${shortTitle}"`,
-      description: 'Channel high-leverage focus into the central deliverable or training sprint.',
+      description: 'Channel high-leverage focus into the central deliverable.',
       estimatedMinutes: 15,
       energyLevel: 'medium',
       context: 'deep_work',

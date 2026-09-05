@@ -1,8 +1,8 @@
 import { executeTextTask } from '../config';
 import { verifyGoalPromptIntent } from '../intent-verifier/verifier';
 import { DYNAMIC_INTERVIEW_SYSTEM_PROMPT, buildDynamicWhyPrompt, buildDynamicHorizonPrompt } from './prompts';
-import { StepId, Draft, Advance, CATEGORY_LABEL } from '@/lib/goalInterview';
-import { GoalCategory } from '@/types';
+import { StepId, Draft, Advance } from '@/lib/goalInterview';
+import { CATEGORY_LABEL, GOAL_CATEGORIES } from '@/lib/categories';
 
 function parseDays(input: string, fallback: number): number {
   const text = input.toLowerCase();
@@ -61,7 +61,23 @@ export async function advanceDynamicInterview(
           draft,
           reply: [
             verification.rejectionReason || 'That input does not look like an actionable goal.',
-            verification.helpfulTip || 'Try stating a concrete project, fitness milestone, or skill to tackle (e.g. "Run a 10km race in 4 weeks").',
+            verification.helpfulTip || 'Try stating a concrete project, product, or technical skill to tackle (e.g. "Ship a Next.js SaaS MVP in 30 days").',
+          ],
+          next: 'goal',
+        };
+      }
+
+      // A real goal that belongs to another product. Re-asks the same step
+      // through the existing channel, but with a message that explains the
+      // audience rather than implying the input was noise.
+      if (!verification.isInScope) {
+        return {
+          draft,
+          reply: [
+            verification.rejectionReason ||
+              'What To Do Next builds roadmaps for shipping software, launching products, and mastering technical subjects — this one sits outside that.',
+            verification.helpfulTip ||
+              'Try something like "Ship a Next.js SaaS MVP in 30 days" or "Master Rust ownership in 3 weeks".',
           ],
           next: 'goal',
         };
@@ -133,7 +149,7 @@ export async function advanceDynamicInterview(
     }
 
     case 'category': {
-      const picked = (Object.keys(CATEGORY_LABEL) as GoalCategory[]).find(
+      const picked = GOAL_CATEGORIES.find(
         (id) => id === answer.toLowerCase() || CATEGORY_LABEL[id].toLowerCase() === answer.toLowerCase()
       );
       const category = picked ?? draft.category;

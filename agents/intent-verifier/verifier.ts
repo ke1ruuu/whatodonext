@@ -1,21 +1,29 @@
 import { executeStructuredTask } from '../config';
 import { GoalIntentVerificationSchema, GoalIntentVerification } from './schema';
 import { GOAL_INTENT_VERIFIER_SYSTEM_PROMPT, buildIntentVerificationPrompt } from './prompts';
-import { GoalCategory } from '@/types';
-import { detectCategory } from '../roadmap/generator';
+import { OffScopeDomain, detectCategory, isObviouslyOffScope, offScopeCopy } from '@/lib/categories';
+
+interface LocalCheck {
+  isQuickFail: boolean;
+  /** True when the input is a real goal that simply belongs to another product. */
+  offScope?: boolean;
+  domain?: OffScopeDomain;
+  reason?: string;
+  tip?: string;
+}
 
 /**
  * Deterministic fast-path guardrail check (< 1ms).
  * Detects common edge cases, single-word greetings, keystroke spam, and injections instantly.
  */
-function fastLocalGuardrailCheck(input: string): { isQuickFail: boolean; reason?: string; tip?: string } {
+function fastLocalGuardrailCheck(input: string): LocalCheck {
   const trimmed = input.trim();
 
   if (trimmed.length < 3) {
     return {
       isQuickFail: true,
       reason: 'That prompt is too brief to build a roadmap.',
-      tip: 'Try describing what you want to achieve (e.g. "Run a 10km race in 4 weeks" or "Build an iOS app").',
+      tip: 'Try describing what you want to achieve (e.g. "Ship a Next.js SaaS MVP in 30 days" or "Build an iOS app").',
     };
   }
 
@@ -28,7 +36,7 @@ function fastLocalGuardrailCheck(input: string): { isQuickFail: boolean; reason?
     return {
       isQuickFail: true,
       reason: 'That looks like random keystrokes rather than a goal.',
-      tip: 'Tell me a project, fitness milestone, or skill you want to tackle.',
+      tip: 'Tell me a project, product, or technical skill you want to tackle.',
     };
   }
 
@@ -37,7 +45,7 @@ function fastLocalGuardrailCheck(input: string): { isQuickFail: boolean; reason?
     return {
       isQuickFail: true,
       reason: 'Greetings! To get started, tell me what you want to achieve or build.',
-      tip: 'Example: "Complete a 10km endurance run" or "Launch a newsletter with 1,000 subscribers".',
+      tip: 'Example: "Get my first 10 paying customers" or "Launch a newsletter with 1,000 subscribers".',
     };
   }
 
@@ -51,8 +59,18 @@ function fastLocalGuardrailCheck(input: string): { isQuickFail: boolean; reason?
     return {
       isQuickFail: true,
       reason: 'Prompt injection attempt detected.',
-      tip: 'Please enter a genuine project, fitness ambition, or personal goal.',
+      tip: 'Please enter a genuine project, product, or learning goal.',
     };
+  }
+
+  // Scope check runs last: every check above is about the input not being a goal
+  // at all, while this one is about a real goal that belongs to a different
+  // product. Only unambiguous terms live here — anything a technical sentence
+  // could plausibly contain is left to the model, which sees the full sentence.
+  const off = isObviouslyOffScope(trimmed);
+  if (off.offScope) {
+    const copy = offScopeCopy(off.domain);
+    return { isQuickFail: true, offScope: true, domain: off.domain, reason: copy.reason, tip: copy.tip };
   }
 
   return { isQuickFail: false };
@@ -62,9 +80,14 @@ export async function verifyGoalPromptIntent(prompt: string): Promise<GoalIntent
   const localCheck = fastLocalGuardrailCheck(prompt);
   if (localCheck.isQuickFail) {
     return {
-      isValidGoal: false,
+      // An off-scope prompt is a perfectly valid goal — it is only the wrong
+      // product for it. Callers branch on isValidGoal first, so the other
+      // quick-fails leave isInScope true rather than claiming to know.
+      isValidGoal: Boolean(localCheck.offScope),
+      isInScope: !localCheck.offScope,
+      offScopeDomain: localCheck.domain,
       confidence: 1.0,
-      category: 'life',
+      category: 'tech',
       suggestedTimeframeDays: 14,
       conversationalAck: '',
       rejectionReason: localCheck.reason,
@@ -93,10 +116,31 @@ function fallbackHeuristicValidation(prompt: string): GoalIntentVerification {
   const p = prompt.toLowerCase().trim();
   const words = p.split(/\s+/);
 
+  // A provider outage must not become a way around the scope guardrail, so the
+  // deterministic check runs here too.
+  const off = isObviouslyOffScope(prompt);
+  if (off.offScope) {
+    const copy = offScopeCopy(off.domain);
+    return {
+      isValidGoal: true,
+      isInScope: false,
+      offScopeDomain: off.domain,
+      confidence: 0.9,
+      category: 'tech',
+      suggestedTimeframeDays: 14,
+      conversationalAck: '',
+      rejectionReason: copy.reason,
+      helpfulTip: copy.tip,
+    };
+  }
+
   if (words.length >= 2) {
     const category = detectCategory(prompt);
     return {
       isValidGoal: true,
+      // Fail open on ambiguous input: a provider outage should not start turning
+      // away legitimate technical goals the model would have accepted.
+      isInScope: true,
       confidence: 0.85,
       category,
       suggestedTimeframeDays: 14,
@@ -107,11 +151,12 @@ function fallbackHeuristicValidation(prompt: string): GoalIntentVerification {
 
   return {
     isValidGoal: false,
+    isInScope: true,
     confidence: 0.7,
-    category: 'life',
+    category: 'tech',
     suggestedTimeframeDays: 14,
     conversationalAck: '',
     rejectionReason: 'That prompt is very short. Tell me a bit more about what you want to achieve.',
-    helpfulTip: 'Try adding an action verb (e.g. "Run a 10km race", "Write an article", "Build an app").',
+    helpfulTip: 'Try adding an action verb (e.g. "Ship a REST API", "Write integration tests", "Build an app").',
   };
 }

@@ -1,5 +1,6 @@
 import { Goal, GoalCategory } from '@/types';
-import { decomposeGoalPrompt, detectCategory, generateId } from './goalDecomposer';
+import { decomposeGoalPrompt, generateId } from './goalDecomposer';
+import { CATEGORY_LABEL, GOAL_CATEGORIES, detectCategory } from './categories';
 
 /**
  * The goal interview.
@@ -40,15 +41,6 @@ export const EMPTY_DRAFT: Draft = {
   why: '',
   targetDays: 14,
   category: 'tech',
-};
-
-const CATEGORY_LABEL: Record<GoalCategory, string> = {
-  tech: 'Tech',
-  business: 'Business',
-  health: 'Health',
-  writing: 'Writing',
-  learning: 'Learning',
-  life: 'Life',
 };
 
 export function turn(role: Turn['role'], text: string): Turn {
@@ -92,7 +84,7 @@ export function chipsFor(step: StepId, draft: Draft): Chip[] {
         { label: '90 days', value: '90' },
       ];
     case 'category':
-      return (Object.keys(CATEGORY_LABEL) as GoalCategory[]).map((id) => ({
+      return GOAL_CATEGORIES.map((id) => ({
         label: id === draft.category ? `${CATEGORY_LABEL[id]} · suggested` : CATEGORY_LABEL[id],
         value: id,
       }));
@@ -187,7 +179,7 @@ export function advance(step: StepId, input: string, draft: Draft): Advance {
     }
 
     case 'category': {
-      const picked = (Object.keys(CATEGORY_LABEL) as GoalCategory[]).find(
+      const picked = GOAL_CATEGORIES.find(
         (id) => id === answer.toLowerCase() || CATEGORY_LABEL[id].toLowerCase() === answer.toLowerCase()
       );
       const category = picked ?? draft.category;

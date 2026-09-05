@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Goal, GoalCategory, Milestone } from '@/types';
 import { createManualGoal } from '@/lib/goalDecomposer';
+import { CATEGORY_LABEL, GOAL_CATEGORIES } from '@/lib/categories';
 import { generateAIRoadmapAction } from '@/app/actions/ai';
 import { verifyGoalPromptAction } from '@/app/actions/interview';
 import { LiveRoadmapBuilder } from '@/components/LiveRoadmapBuilder';
@@ -163,7 +164,7 @@ export const GoalPromptModal: React.FC<GoalPromptModalProps> = ({
 
     // Smart AI Mode with Live Streaming Construction
     if (prompt.trim().length < 3) {
-      setPromptError('Please enter a goal description (e.g. "Run a 10km race in 4 weeks" or "Build an iOS app").');
+      setPromptError('Please enter a goal description (e.g. "Ship a Next.js SaaS MVP in 30 days" or "Build an iOS app").');
       return;
     }
 
@@ -271,14 +272,10 @@ export const GoalPromptModal: React.FC<GoalPromptModalProps> = ({
 
   if (!isOpen) return null;
 
-  const CATEGORIES: { id: GoalCategory; label: string }[] = [
-    { id: 'tech', label: 'Tech' },
-    { id: 'business', label: 'Business' },
-    { id: 'health', label: 'Health' },
-    { id: 'writing', label: 'Writing' },
-    { id: 'learning', label: 'Learn' },
-    { id: 'life', label: 'Life' },
-  ];
+  const CATEGORIES: { id: GoalCategory; label: string }[] = GOAL_CATEGORIES.map((id) => ({
+    id,
+    label: CATEGORY_LABEL[id],
+  }));
 
   return (
     <div
@@ -365,7 +362,7 @@ export const GoalPromptModal: React.FC<GoalPromptModalProps> = ({
                 <textarea
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="e.g. Complete a 20km outdoor endurance run in 6 weeks..."
+                  placeholder="e.g. Ship a paid waitlist for my app in two weeks..."
                   rows={3}
                   autoFocus
                   className="w-full p-4 rounded-2xl bg-black/[0.03] dark:bg-white/[0.05] border border-black/[0.08] dark:border-white/[0.1] text-sm text-black dark:text-white placeholder:text-black/40 dark:placeholder:text-white/40 outline-none focus:border-black/30 transition-smooth resize-none font-medium"

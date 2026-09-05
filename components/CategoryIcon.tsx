@@ -1,12 +1,9 @@
 import React from 'react';
 import { GoalCategory } from '@/types';
-import { 
-  Code2, 
-  Briefcase, 
-  Activity, 
-  PenTool, 
-  BookOpen, 
-  Sparkles,
+import {
+  Code2,
+  Briefcase,
+  BookOpen,
   Target,
   LucideProps
 } from 'lucide-react';
@@ -21,15 +18,10 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({ category, className 
       return <Code2 className={className} {...props} />;
     case 'business':
       return <Briefcase className={className} {...props} />;
-    case 'health':
-      return <Activity className={className} {...props} />;
-    case 'writing':
-      return <PenTool className={className} {...props} />;
     case 'learning':
       return <BookOpen className={className} {...props} />;
-    case 'life':
-      return <Sparkles className={className} {...props} />;
     default:
+      // Also the landing spot for a legacy `icon` column value.
       return <Target className={className} {...props} />;
   }
 };

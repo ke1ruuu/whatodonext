@@ -2,7 +2,7 @@ export type EnergyLevel = 'low' | 'medium' | 'high';
 
 export type ContextType = 'quick_win' | 'deep_work' | 'creative' | 'admin' | 'research';
 
-export type GoalCategory = 'tech' | 'business' | 'health' | 'writing' | 'learning' | 'life';
+export type GoalCategory = 'tech' | 'business' | 'learning';
 
 export interface TaskItem {
   id: string;

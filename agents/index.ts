@@ -4,8 +4,9 @@ import { analyzeNextActionWithAI } from './next-action/analyzer';
 import { verifyGoalPromptIntent } from './intent-verifier/verifier';
 import { advanceDynamicInterview } from './interview/generator';
 import { AIRoadmapRequest, AITaskBreakdownRequest } from './types';
-import { Goal, Milestone, TaskItem, GoalCategory } from '@/types';
+import { Goal, Milestone, TaskItem } from '@/types';
 import { generateId } from '@/lib/goalDecomposer';
+import { getCategoryColor, isObviouslyOffScope, offScopeCopy } from '@/lib/categories';
 
 export {
   generateAIRoadmap,
@@ -20,8 +21,19 @@ export * from './config';
 /**
  * High-level orchestration: Runs the Roadmap Architect Agent and converts the
  * structured AI output directly into a fully formatted, database-ready Goal entity.
+ *
+ * Both roadmap entry points — the streaming route and the server action — funnel
+ * through here, so the scope guardrail sits at this one choke point. The check is
+ * deterministic on purpose: the model's full scope judgment already ran at the
+ * interview's `goal` step, so re-verifying would add a call to every build for
+ * nothing. This catches direct API callers that skipped the interview.
  */
 export async function buildGoalWithAIAgent(request: AIRoadmapRequest): Promise<Goal> {
+  const off = isObviouslyOffScope(request.prompt);
+  if (off.offScope) {
+    throw new Error(offScopeCopy(off.domain).reason);
+  }
+
   const aiOutput = await generateAIRoadmap(request);
 
   const goalId = generateId('goal');
@@ -114,15 +126,4 @@ export async function buildSubtasksWithAIAgent(
     order: (parentTask.order * 10) + idx + 1,
     parentTaskId: parentTask.id,
   }));
-}
-
-function getCategoryColor(category: GoalCategory): string {
-  switch (category) {
-    case 'tech': return 'from-blue-500 to-indigo-600';
-    case 'business': return 'from-amber-500 to-orange-600';
-    case 'health': return 'from-emerald-500 to-teal-600';
-    case 'writing': return 'from-purple-500 to-pink-600';
-    case 'learning': return 'from-sky-500 to-cyan-600';
-    case 'life': return 'from-rose-500 to-red-600';
-  }
 }

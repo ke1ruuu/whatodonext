@@ -1,5 +1,3 @@
-import { createOpenRouter } from '@openrouter/ai-sdk-provider';
-import { generateObject, generateText } from 'ai';
 import { z } from 'zod';
 import { Agent, BedrockModel } from '@strands-agents/sdk';
 import {
@@ -17,12 +15,19 @@ import {
 } from '@/lib/modelCircuitBreaker';
 
 /* -------------------------------------------------------------------------
-   1. AWS Strands Agents Configuration (Core Primary AI Engine)
+   1. AWS Strands Agents & Amazon Bedrock Configuration
    ------------------------------------------------------------------------- */
 export const AWS_BEDROCK_MODEL_ID =
   process.env.AWS_BEDROCK_MODEL_ID ||
   process.env.AWS_STRANDS_MODEL ||
   'amazon.nova-micro-v1:0';
+
+export const AWS_BEDROCK_FALLBACK_MODELS = [
+  'amazon.nova-lite-v1:0',
+  'us.anthropic.claude-3-5-haiku-20241022-v1:0',
+  'anthropic.claude-3-haiku-20240307-v1:0',
+  'meta.llama3-8b-instruct-v1:0',
+];
 
 export const AWS_REGION =
   process.env.AWS_REGION ||
@@ -38,7 +43,7 @@ export function isAwsStrandsConfigured(): boolean {
 }
 
 /**
- * Executes prompt using AWS Strands Agent SDK as primary core engine.
+ * Executes prompt using AWS Strands Agent SDK on Amazon Bedrock.
  */
 export async function invokeAwsStrandsAgent({
   systemPrompt,
@@ -85,37 +90,6 @@ export async function invokeAwsStrandsAgent({
   return JSON.stringify(result);
 }
 
-/* -------------------------------------------------------------------------
-   2. OpenRouter Fast Multi-Model Fallback Engine
-   ------------------------------------------------------------------------- */
-export const OPENROUTER_PRIMARY_MODEL = process.env.OPENROUTER_MODEL || 'openrouter/free';
-
-export const OPENROUTER_FALLBACK_MODELS = [
-  'openrouter/free',
-  'google/gemma-4-31b-it:free',
-  'meta-llama/llama-3.2-3b-instruct:free',
-  'nvidia/nemotron-3.5-lightning:free',
-  'stealth/ox-alpha',
-];
-
-let openrouterInstance: ReturnType<typeof createOpenRouter> | null = null;
-
-export function getOpenRouterProvider() {
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    throw new Error('OPENROUTER_API_KEY is not configured in .env.local');
-  }
-  if (!openrouterInstance) {
-    openrouterInstance = createOpenRouter({ apiKey });
-  }
-  return openrouterInstance;
-}
-
-export function getAIModel(modelId: string = OPENROUTER_PRIMARY_MODEL) {
-  const provider = getOpenRouterProvider();
-  return provider(modelId);
-}
-
 /**
  * Adaptive timeout helper to prevent hanging LLM API calls from freezing the UI.
  */
@@ -129,7 +103,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 /* -------------------------------------------------------------------------
-   3. Unified Orchestrator with Circuit Breaker & Cooldown Manager
+   2. Unified Orchestrator with Circuit Breaker & Cooldown Manager
    ------------------------------------------------------------------------- */
 
 const PRIMARY_ENGINE_TIMEOUT_MS = 5500;
@@ -140,8 +114,7 @@ const FALLBACK_MODEL_TIMEOUT_MS = 4500;
  * 1. Result Exact Cache (< 1ms on memory, < 15ms on Redis)
  * 2. Semantic Intent Cache (fuzzy match across synonymous phrasing)
  * 3. Circuit Breaker pre-filter (skips throttled / rate-limited models instantly)
- * 4. AWS Strands SDK Core Primary Engine (< 2s)
- * 5. OpenRouter multi-model fallback cascade with 4.5s timeouts
+ * 4. AWS Strands SDK Core Primary Engine & Bedrock fallback models
  */
 export async function executeStructuredTask<T>({
   system,
@@ -184,82 +157,54 @@ export async function executeStructuredTask<T>({
     } catch {}
   }
 
-  // 3. Primary Engine: AWS Strands SDK (checked against Circuit Breaker)
-  if (isAwsStrandsConfigured() && isModelAvailable(AWS_BEDROCK_MODEL_ID)) {
-    try {
-      const enhancedPrompt = `${prompt}\n\nIMPORTANT: Return ONLY a valid JSON object matching schema.`;
-      const rawOutput = await withTimeout(
-        invokeAwsStrandsAgent({
-          systemPrompt: system,
-          userPrompt: enhancedPrompt,
-        }),
-        PRIMARY_ENGINE_TIMEOUT_MS,
-        'AWS Strands Core Engine'
-      );
+  // 3. AWS Strands & Amazon Bedrock Multi-Model Pool (checked against Circuit Breaker)
+  if (isAwsStrandsConfigured()) {
+    const allBedrockModels = Array.from(new Set([AWS_BEDROCK_MODEL_ID, ...AWS_BEDROCK_FALLBACK_MODELS]));
+    const healthyModels = filterAvailableModels(allBedrockModels);
+    const modelsToTry = healthyModels.length > 0 ? healthyModels : allBedrockModels;
 
-      const cleanJson = extractJsonFromResponse(rawOutput);
-      const parsed = JSON.parse(cleanJson);
-      const result = schema.parse(parsed);
+    for (const modelId of modelsToTry) {
+      try {
+        const enhancedPrompt = `${prompt}\n\nIMPORTANT: Return ONLY a valid JSON object matching the requested schema. Do NOT include markdown fences, extra commentary, or trailing text.`;
+        const timeoutMs = modelId === AWS_BEDROCK_MODEL_ID ? PRIMARY_ENGINE_TIMEOUT_MS : FALLBACK_MODEL_TIMEOUT_MS;
 
-      // Store in Result & Semantic caches
-      if (taskType && cachePayload !== undefined) {
-        setCachedResult(taskType, cachePayload, result, ttlSeconds).catch(() => {});
-      }
-      if (semanticCategory && semanticPrompt) {
-        setCachedSemantic(semanticPrompt, semanticCategory, result, ttlSeconds).catch(() => {});
-      }
+        const rawOutput = await withTimeout(
+          invokeAwsStrandsAgent({
+            systemPrompt: system,
+            userPrompt: enhancedPrompt,
+            modelId,
+          }),
+          timeoutMs,
+          `AWS Strands Bedrock (${modelId})`
+        );
 
-      return result;
-    } catch (awsError) {
-      if (isRateLimitError(awsError)) {
-        placeModelInCooldown(AWS_BEDROCK_MODEL_ID, 60).catch(() => {});
+        const cleanJson = extractJsonFromResponse(rawOutput);
+        const parsed = JSON.parse(cleanJson);
+        const result = schema.parse(parsed);
+
+        // Store in Result & Semantic caches
+        if (taskType && cachePayload !== undefined) {
+          setCachedResult(taskType, cachePayload, result, ttlSeconds).catch(() => {});
+        }
+        if (semanticCategory && semanticPrompt) {
+          setCachedSemantic(semanticPrompt, semanticCategory, result, ttlSeconds).catch(() => {});
+        }
+
+        return result;
+      } catch (awsError) {
+        if (isRateLimitError(awsError)) {
+          placeModelInCooldown(modelId, 60).catch(() => {});
+        }
+        console.warn(`[AWS Bedrock Engine] Model ${modelId} failed/throttled, trying next Bedrock model:`, awsError);
       }
-      console.warn('[Core Engine] AWS Strands skipped/failed, racing OpenRouter fallback:', awsError);
     }
   }
 
-  // 4. Fallback Engine: OpenRouter models (filtering out rate-limited models instantly)
-  const allCandidateModels = Array.from(new Set([OPENROUTER_PRIMARY_MODEL, ...OPENROUTER_FALLBACK_MODELS]));
-  const healthyModels = filterAvailableModels(allCandidateModels);
-  const modelsToTry = healthyModels.length > 0 ? healthyModels : allCandidateModels;
-
-  for (const modelId of modelsToTry) {
-    try {
-      const model = getAIModel(modelId);
-      const { object } = await withTimeout(
-        generateObject({
-          model,
-          schema,
-          system,
-          prompt,
-          temperature,
-        }),
-        FALLBACK_MODEL_TIMEOUT_MS,
-        `OpenRouter Model (${modelId})`
-      );
-
-      // Store in Result & Semantic caches
-      if (taskType && cachePayload !== undefined) {
-        setCachedResult(taskType, cachePayload, object, ttlSeconds).catch(() => {});
-      }
-      if (semanticCategory && semanticPrompt) {
-        setCachedSemantic(semanticPrompt, semanticCategory, object, ttlSeconds).catch(() => {});
-      }
-
-      return object;
-    } catch (orError) {
-      if (isRateLimitError(orError)) {
-        placeModelInCooldown(modelId, 60).catch(() => {});
-      }
-      console.warn(`[Fallback Engine] OpenRouter model ${modelId} failed/timed out, trying next:`, orError);
-    }
-  }
-
-  throw new Error('All AI providers (AWS Strands core & OpenRouter fallback) failed');
+  throw new Error('AWS Strands Bedrock agent execution failed or not configured');
 }
 
 /**
- * Executes text generation with Circuit Breaker, Result Cache, AWS Strands, and OpenRouter fallback.
+ * Executes text generation with Circuit Breaker, Result Cache, and AWS Strands Bedrock models.
  */
 export async function executeTextTask({
   system,
@@ -286,66 +231,42 @@ export async function executeTextTask({
     } catch {}
   }
 
-  // 2. Primary Engine: AWS Strands SDK
-  if (isAwsStrandsConfigured() && isModelAvailable(AWS_BEDROCK_MODEL_ID)) {
-    try {
-      const textOutput = await withTimeout(
-        invokeAwsStrandsAgent({
-          systemPrompt: system,
-          userPrompt: prompt,
-        }),
-        PRIMARY_ENGINE_TIMEOUT_MS,
-        'AWS Strands Core Text Engine'
-      );
-      if (textOutput && textOutput.trim().length > 0) {
-        const cleaned = textOutput.trim();
-        if (taskType && cachePayload !== undefined) {
-          setCachedResult(taskType, cachePayload, cleaned, ttlSeconds).catch(() => {});
+  // 2. AWS Strands & Amazon Bedrock Multi-Model Pool
+  if (isAwsStrandsConfigured()) {
+    const allBedrockModels = Array.from(new Set([AWS_BEDROCK_MODEL_ID, ...AWS_BEDROCK_FALLBACK_MODELS]));
+    const healthyModels = filterAvailableModels(allBedrockModels);
+    const modelsToTry = healthyModels.length > 0 ? healthyModels : allBedrockModels;
+
+    for (const modelId of modelsToTry) {
+      try {
+        const timeoutMs = modelId === AWS_BEDROCK_MODEL_ID ? PRIMARY_ENGINE_TIMEOUT_MS : FALLBACK_MODEL_TIMEOUT_MS;
+        const textOutput = await withTimeout(
+          invokeAwsStrandsAgent({
+            systemPrompt: system,
+            userPrompt: prompt,
+            modelId,
+          }),
+          timeoutMs,
+          `AWS Strands Bedrock Text (${modelId})`
+        );
+
+        if (textOutput && textOutput.trim().length > 0) {
+          const cleaned = textOutput.trim();
+          if (taskType && cachePayload !== undefined) {
+            setCachedResult(taskType, cachePayload, cleaned, ttlSeconds).catch(() => {});
+          }
+          return cleaned;
         }
-        return cleaned;
+      } catch (awsError) {
+        if (isRateLimitError(awsError)) {
+          placeModelInCooldown(modelId, 60).catch(() => {});
+        }
+        console.warn(`[AWS Bedrock Engine] Text generation on ${modelId} failed/throttled, trying next Bedrock model:`, awsError);
       }
-    } catch (awsError) {
-      if (isRateLimitError(awsError)) {
-        placeModelInCooldown(AWS_BEDROCK_MODEL_ID, 60).catch(() => {});
-      }
-      console.warn('[Core Engine] AWS Strands text generation failed, cascading to OpenRouter:', awsError);
     }
   }
 
-  // 3. Fallback Engine: OpenRouter multi-model cascade with Circuit Breaker pre-filtering
-  const allCandidateModels = Array.from(new Set([OPENROUTER_PRIMARY_MODEL, ...OPENROUTER_FALLBACK_MODELS]));
-  const healthyModels = filterAvailableModels(allCandidateModels);
-  const modelsToTry = healthyModels.length > 0 ? healthyModels : allCandidateModels;
-
-  for (const modelId of modelsToTry) {
-    try {
-      const model = getAIModel(modelId);
-      const { text } = await withTimeout(
-        generateText({
-          model,
-          system,
-          prompt,
-          temperature,
-        }),
-        FALLBACK_MODEL_TIMEOUT_MS,
-        `OpenRouter Text Model (${modelId})`
-      );
-      if (text && text.trim().length > 0) {
-        const cleaned = text.trim();
-        if (taskType && cachePayload !== undefined) {
-          setCachedResult(taskType, cachePayload, cleaned, ttlSeconds).catch(() => {});
-        }
-        return cleaned;
-      }
-    } catch (orError) {
-      if (isRateLimitError(orError)) {
-        placeModelInCooldown(modelId, 60).catch(() => {});
-      }
-      console.warn(`[Fallback Engine] OpenRouter text model ${modelId} failed/timed out, trying next:`, orError);
-    }
-  }
-
-  throw new Error('All AI providers (AWS Strands core & OpenRouter fallback) failed');
+  throw new Error('AWS Strands Bedrock agent execution failed or not configured');
 }
 
 /**

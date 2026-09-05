@@ -23,14 +23,15 @@ Most productivity tools fail for a simple reason: **they are lists**. As project
 
 ## 👥 Who It’s For
 
-What To Do Next is designed for ambitious individuals tackling multi-day or multi-week initiatives:
+What To Do Next is built for three audiences tackling multi-day or multi-week technical initiatives:
 
-* **Solo Founders & Indie Hackers**: Launching an MVP, validating an offer, or executing marketing outreach without getting trapped in endless backlog grooming.
 * **Software Engineers & Technical Creators**: Architecting systems, learning new frameworks, or shipping side-projects in limited evening/weekend windows.
-* **Writers & Content Creators**: Overcoming the blank-page syndrome when drafting books, essays, research papers, or newsletters.
-* **Students & Lifelong Learners**: Mastering complex subjects or exam preparation broken down into manageable study sprints.
-* **Athletes & Fitness Enthusiasts**: Preparing for marathons or fitness goals through progressive training blocks.
-* **Anyone Suffering from Decision Paralysis**: People who know *what* they want to accomplish, but get stuck on *where to start* or run out of steam due to fluctuating daily energy.
+* **Solo Founders & Indie Hackers**: Launching an MVP, validating an offer, or executing marketing outreach without getting trapped in endless backlog grooming.
+* **Computer Science & Tech Students**: Mastering complex technical subjects, working through problem sets, or preparing for exams in manageable study sprints.
+
+Goals outside these three — fitness and athletic training, creative writing, and
+general personal-life habits — are declined at intake with an explanation rather
+than given a roadmap the product cannot plan well.
 
 ---
 
@@ -92,7 +93,7 @@ The `/agents` layer is built as a resilient, multi-agent mesh backed by multi-ti
           [Model Execution Engine]
           ├── 1. Primary: AWS Bedrock via @strands-agents/sdk (amazon.nova-micro-v1:0)
           ├── 2. Circuit Breaker: Auto-cooldown for rate limits (429/503)
-          ├── 3. Fallback: OpenRouter multi-model cascade (Gemma, LLaMA, Nemotron)
+          ├── 3. Bedrock Fallback Pool (nova-lite, claude-3-5-haiku, llama3)
           └── 4. Generative Heuristic Engine: Deterministic offline synthesis
                     │
           ┌─────────┴─────────┐
@@ -102,15 +103,15 @@ The `/agents` layer is built as a resilient, multi-agent mesh backed by multi-ti
 • Momentum tips          • 5-15 min low-friction
 ```
 
-* **Intent Verifier Agent** (`agents/intent-verifier/`): Runs instantaneous regex guardrails (<1ms) against spam and prompt injection, falling back to structured LLM evaluation to validate goal viability.
+* **Intent Verifier Agent** (`agents/intent-verifier/`): Runs instantaneous regex guardrails (<1ms) against spam and prompt injection, falling back to structured LLM evaluation to validate goal viability. It also enforces audience scope: a goal that is perfectly valid but belongs to another domain (fitness training, creative writing, general life habits) is declined with an explanation, kept distinct from the "that isn't a goal" rejection.
 * **Conversational Interview Agent** (`agents/interview/`): Synthesizes contextual questions that mirror the user's specific domain rather than canned templates.
-* **Roadmap Architect Agent** (`agents/roadmap/`): Crafts structured milestone phases, tasks, time allocations, and energy classifications tailored to six core domains (`tech`, `business`, `health`, `writing`, `learning`, `life`).
+* **Roadmap Architect Agent** (`agents/roadmap/`): Crafts structured milestone phases, tasks, time allocations, and energy classifications tailored to the three core domains (`tech`, `business`, `learning`).
 * **Next Action Arbiter Agent** (`agents/next-action/`): Evaluates uncompleted tasks against current constraints and provides a single recommendation with a tactical momentum tip.
 * **Task Breakdown Agent** (`agents/task-breakdown/`): Breaks down individual bottleneck tasks into progressive subtasks to eliminate startup friction.
 * **Resilience & High Availability Pipeline** (`agents/config.ts`):
   * **Two-tier Caching**: Process memory (<0.1ms) and Upstash Redis (<15ms) with semantic fingerprint matching across synonymous prompts.
   * **Model Circuit Breaker** (`lib/modelCircuitBreaker.ts`): Monitors rate limits (429/503) and isolates degraded models into temporary cooldowns.
-  * **Dual Engine with Cascade**: Primary execution on AWS Bedrock (`@strands-agents/sdk`), followed by an OpenRouter multi-model cascade, backed by an offline heuristic generator that guarantees 100% uptime.
+  * **Bedrock Cascade with Circuit Breaker**: Primary execution on AWS Bedrock via `@strands-agents/sdk` (`amazon.nova-micro-v1:0`), cascading to alternate Bedrock models (Nova Lite, Claude 3.5 Haiku, LLaMA 3) under rate limiting, backed by an offline heuristic generator that guarantees 100% uptime.
 
 ---
 
@@ -118,7 +119,7 @@ The `/agents` layer is built as a resilient, multi-agent mesh backed by multi-ti
 
 * **Framework**: Next.js 16 (App Router, Server Actions, Route Handlers)
 * **Frontend**: React 19, Tailwind CSS v4, Framer Motion, Lucide Icons
-* **AI Core**: AWS Bedrock SDK (`@strands-agents/sdk`), Vercel AI SDK (`ai`), OpenRouter API
+* **AI Core**: AWS Bedrock Runtime, AWS Strands Agents SDK (`@strands-agents/sdk`)
 * **Cache & Storage**: Upstash Redis (Semantic & Result caching)
 * **Database**: Neon Serverless PostgreSQL (`@neondatabase/serverless`)
 * **Authentication**: Clerk (`@clerk/nextjs`)
@@ -133,7 +134,7 @@ The `/agents` layer is built as a resilient, multi-agent mesh backed by multi-ti
 * [Node.js](https://nodejs.org/) (v20+ recommended) or [Bun](https://bun.sh/)
 * Neon PostgreSQL database
 * Clerk account for authentication
-* (Optional for full AI features) AWS Bedrock credentials and/or OpenRouter API key
+* (Optional for live AI features) AWS Bedrock credentials
 * (Optional for caching) Upstash Redis database
 
 ### 1. Clone & Install Dependencies
@@ -163,15 +164,11 @@ CLERK_SECRET_KEY="sk_test_..."
 # Neon Database
 DATABASE_URL="postgresql://user:pass@ep-....neon.tech/neondb?sslmode=require"
 
-# Primary AI: AWS Bedrock
+# AI Engine: AWS Bedrock
 AWS_ACCESS_KEY_ID="AKIA..."
 AWS_SECRET_ACCESS_KEY="..."
 AWS_REGION="us-east-1"
 AWS_BEDROCK_MODEL_ID="amazon.nova-micro-v1:0"
-
-# Fallback AI: OpenRouter
-OPENROUTER_API_KEY="sk-or-v1-..."
-OPENROUTER_MODEL="openrouter/free"
 
 # Upstash Redis (AI Cache & Rate Limiting)
 UPSTASH_REDIS_REST_URL="https://...upstash.io"

@@ -1,6 +1,7 @@
 'use server';
 
-import { Goal, GoalCategory, Milestone, TaskItem, UserStats, ContextType, EnergyLevel } from '@/types';
+import { Goal, Milestone, TaskItem, UserStats, ContextType, EnergyLevel } from '@/types';
+import { normalizeCategory } from '@/lib/categories';
 import { getDb, initDbSchema } from '@/lib/db';
 import { auth } from '@clerk/nextjs/server';
 
@@ -159,11 +160,11 @@ export async function getGoalsAction(): Promise<Goal[]> {
       title: g.title,
       originalPrompt: g.original_prompt || g.title,
       description: g.description || undefined,
-      category: (g.category as GoalCategory) || 'tech',
+      category: normalizeCategory(g.category),
       targetDate: g.target_date || undefined,
       createdAt: g.created_at,
       updatedAt: g.updated_at,
-      icon: g.icon || g.category,
+      icon: normalizeCategory(g.icon || g.category),
       color: g.color || undefined,
       whyStatement: g.why_statement || undefined,
       isArchived: Boolean(g.is_archived),

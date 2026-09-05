@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Goal, GoalCategory } from '@/types';
+import { CATEGORY_LABEL, GOAL_CATEGORIES } from '@/lib/categories';
 import { soundFX } from '@/lib/soundFX';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { X, Check } from 'lucide-react';
@@ -62,14 +63,10 @@ export const EditGoalModal: React.FC<EditGoalModalProps> = ({
     onClose();
   };
 
-  const CATEGORIES: { id: GoalCategory; label: string }[] = [
-    { id: 'tech', label: 'Tech' },
-    { id: 'business', label: 'Business' },
-    { id: 'health', label: 'Health' },
-    { id: 'writing', label: 'Writing' },
-    { id: 'learning', label: 'Learn' },
-    { id: 'life', label: 'Life' },
-  ];
+  const CATEGORIES: { id: GoalCategory; label: string }[] = GOAL_CATEGORIES.map((id) => ({
+    id,
+    label: CATEGORY_LABEL[id],
+  }));
 
   return (
     <div
