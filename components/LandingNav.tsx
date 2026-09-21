@@ -117,6 +117,7 @@ export function LandingNav() {
           <button
             type="button"
             className="btn-icon rounded-full"
+            data-theme-toggle
             onClick={toggleAppearance}
             aria-pressed={isDark}
             title={isDark ? 'Switch to light' : 'Switch to dark'}
@@ -135,7 +136,7 @@ export function LandingNav() {
 
           {isLoaded && isSignedIn ? (
             <>
-              <Link href="/app" className="btn btn-primary btn-sm rounded-full">
+              <Link href="/space" className="btn btn-primary btn-sm rounded-full">
                 Open app
               </Link>
               <span className="ml-1 flex items-center">

@@ -4,7 +4,7 @@ import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
    itself is not: /app is where a signed-in person's own goals live, so an
    unauthenticated request there is sent to sign in rather than shown an empty
    shell it has no account to fill. */
-const isProtectedRoute = createRouteMatcher(['/app(.*)']);
+const isProtectedRoute = createRouteMatcher(['/space(.*)']);
 
 export default clerkMiddleware(async (auth, req) => {
   if (isProtectedRoute(req)) await auth.protect();

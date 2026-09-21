@@ -1,6 +1,6 @@
 import { Redis } from '@upstash/redis';
 import { createHash } from 'crypto';
-import { Draft } from '@/lib/goalInterview';
+import { GoalBrief } from '@/lib/goalInterview';
 
 /* -------------------------------------------------------------------------
    Tier 1: High-Speed In-Memory Cache (Process Level, < 0.1ms)
@@ -206,40 +206,42 @@ export async function setCachedSemantic<T>(
 
 /* -------------------------------------------------------------------------
    4. SESSION & STATE CACHE LAYER (`wtdn:sess:<sessionId>`)
-   Stores active conversational interview state, user drafts, and interim progress.
+   Holds an in-progress intake brief so a reload does not lose the
+   conversation. Nothing calls these yet; they are wired for the moment the
+   interview needs to survive a refresh.
    ------------------------------------------------------------------------- */
-export async function getSessionDraft(sessionId: string): Promise<Draft | null> {
+export async function getSessionBrief(sessionId: string): Promise<GoalBrief | null> {
   const key = `wtdn:sess:${sessionId}`;
   const mem = memoryCache.get(key);
-  if (mem && mem.expiresAt > Date.now()) return mem.data as Draft;
+  if (mem && mem.expiresAt > Date.now()) return mem.data as GoalBrief;
 
   const redis = getRedisClient();
   if (redis) {
     try {
-      const draft = await redis.get<Draft>(key);
-      if (draft) {
-        memoryCache.set(key, { data: draft, expiresAt: Date.now() + 1000 * 60 * 30 });
-        return draft;
+      const brief = await redis.get<GoalBrief>(key);
+      if (brief) {
+        memoryCache.set(key, { data: brief, expiresAt: Date.now() + 1000 * 60 * 30 });
+        return brief;
       }
     } catch {}
   }
   return null;
 }
 
-export async function setSessionDraft(sessionId: string, draft: Draft): Promise<void> {
+export async function setSessionBrief(sessionId: string, brief: GoalBrief): Promise<void> {
   const key = `wtdn:sess:${sessionId}`;
   cleanMemoryCache();
-  memoryCache.set(key, { data: draft, expiresAt: Date.now() + CACHE_TTL.SESSION * 1000 });
+  memoryCache.set(key, { data: brief, expiresAt: Date.now() + CACHE_TTL.SESSION * 1000 });
 
   const redis = getRedisClient();
   if (redis) {
     try {
-      await redis.set(key, draft, { ex: CACHE_TTL.SESSION });
+      await redis.set(key, brief, { ex: CACHE_TTL.SESSION });
     } catch {}
   }
 }
 
-export async function clearSessionDraft(sessionId: string): Promise<void> {
+export async function clearSessionBrief(sessionId: string): Promise<void> {
   const key = `wtdn:sess:${sessionId}`;
   memoryCache.delete(key);
 

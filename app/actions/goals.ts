@@ -1,8 +1,19 @@
 'use server';
 
-import { Goal, Milestone, TaskItem, UserStats, ContextType, EnergyLevel } from '@/types';
+import {
+  Goal,
+  Milestone,
+  PhaseDependency,
+  TaskItem,
+  TaskResource,
+  UserStats,
+  ContextType,
+  EnergyLevel,
+  ResourceKind,
+} from '@/types';
+import { linearChain, wouldCycle } from '@/lib/phaseGraph';
 import { normalizeCategory } from '@/lib/categories';
-import { getDb, initDbSchema } from '@/lib/db';
+import { getDb } from '@/lib/db';
 import { auth } from '@clerk/nextjs/server';
 
 interface GoalRow {
@@ -29,6 +40,27 @@ interface MilestoneRow {
   order_num: number;
   is_completed: boolean;
   target_date: string | null;
+  canvas_x: number | null;
+  canvas_y: number | null;
+}
+
+interface DependencyRow {
+  goal_id: string;
+  from_id: string;
+  to_id: string;
+  is_generated: boolean | null;
+}
+
+interface TaskResourceRow {
+  id: string;
+  task_id: string;
+  title: string;
+  url: string;
+  kind: string;
+  source: string | null;
+  why: string | null;
+  minutes: number | null;
+  added_at: string;
 }
 
 interface TaskRow {
@@ -36,6 +68,7 @@ interface TaskRow {
   milestone_id: string;
   goal_id: string;
   parent_task_id: string | null;
+  prerequisites: string[] | null;
   title: string;
   description: string | null;
   estimated_minutes: number;
@@ -47,6 +80,13 @@ interface TaskRow {
   notes: string | null;
 }
 
+interface GoalSummaryRow extends GoalRow {
+  total_tasks: number | string;
+  completed_tasks: number | string;
+  total_estimated_minutes: number | string;
+  completed_minutes: number | string;
+}
+
 async function getEffectiveUserId(): Promise<string> {
   try {
     const { userId } = await auth();
@@ -56,20 +96,23 @@ async function getEffectiveUserId(): Promise<string> {
   }
 }
 
-export async function getGoalsAction(): Promise<Goal[]> {
+export async function getGoalsAction(goalId?: string): Promise<Goal[]> {
   const sql = getDb();
   if (!sql) return [];
 
-  await initDbSchema();
   const userId = await getEffectiveUserId();
 
   try {
-    const goalRows = (await sql`
-      SELECT id, user_id, title, original_prompt, description, category, target_date, created_at, updated_at, icon, color, why_statement, is_archived
-      FROM goals
-      WHERE user_id = ${userId}
-      ORDER BY created_at DESC
-    `) as GoalRow[];
+    const goalRows = goalId
+      ? (await sql`
+          SELECT id, user_id, title, original_prompt, description, category, target_date, created_at, updated_at, icon, color, why_statement, is_archived
+          FROM goals WHERE user_id = ${userId} AND id = ${goalId}
+        `) as GoalRow[]
+      : (await sql`
+          SELECT id, user_id, title, original_prompt, description, category, target_date, created_at, updated_at, icon, color, why_statement, is_archived
+          FROM goals WHERE user_id = ${userId}
+          ORDER BY created_at DESC
+        `) as GoalRow[];
 
     if (goalRows.length === 0) {
       return [];
@@ -77,19 +120,50 @@ export async function getGoalsAction(): Promise<Goal[]> {
 
     const goalIds = goalRows.map((g) => g.id);
 
-    const milestoneRows = (await sql`
-      SELECT id, goal_id, title, description, order_num, is_completed, target_date
+    const [milestoneRows, dependencyRows, taskRows, resourceRows] = await Promise.all([
+      sql`
+      SELECT id, goal_id, title, description, order_num, is_completed, target_date, canvas_x, canvas_y
       FROM milestones
       WHERE goal_id = ANY(${goalIds})
       ORDER BY order_num ASC
-    `) as MilestoneRow[];
-
-    const taskRows = (await sql`
-      SELECT id, milestone_id, goal_id, parent_task_id, title, description, estimated_minutes, energy_level, context, is_completed, completed_at, order_num, notes
+    `.then((rows) => rows as MilestoneRow[]),
+      sql`
+      SELECT goal_id, from_id, to_id, is_generated
+      FROM milestone_dependencies
+      WHERE goal_id = ANY(${goalIds})
+    `.then((rows) => rows as DependencyRow[]),
+      sql`
+      SELECT id, milestone_id, goal_id, parent_task_id, title, description, estimated_minutes, energy_level, context, is_completed, completed_at, order_num, notes, prerequisites
       FROM tasks
       WHERE goal_id = ANY(${goalIds})
       ORDER BY order_num ASC
-    `) as TaskRow[];
+    `.then((rows) => rows as TaskRow[]),
+
+    // Joined through tasks rather than filtered by a task-id list, so this
+    // stays one round trip whatever the roadmap's size.
+      sql`
+      SELECT r.id, r.task_id, r.title, r.url, r.kind, r.source, r.why, r.minutes, r.added_at
+      FROM task_resources r
+      JOIN tasks t ON t.id = r.task_id
+      WHERE t.goal_id = ANY(${goalIds})
+      ORDER BY r.added_at ASC
+    `.then((rows) => rows as TaskResourceRow[]),
+    ]);
+
+    const resourcesByTask: Record<string, TaskResource[]> = {};
+    for (const r of resourceRows) {
+      (resourcesByTask[r.task_id] ||= []).push({
+        id: r.id,
+        taskId: r.task_id,
+        title: r.title,
+        url: r.url,
+        kind: (r.kind as ResourceKind) || 'article',
+        source: r.source || '',
+        why: r.why || '',
+        minutes: r.minutes ?? undefined,
+        addedAt: r.added_at,
+      });
+    }
 
     // Group tasks and subtasks
     const tasksByMilestone: Record<string, TaskItem[]> = {};
@@ -110,6 +184,8 @@ export async function getGoalsAction(): Promise<Goal[]> {
         completedAt: t.completed_at || undefined,
         order: t.order_num,
         notes: t.notes || undefined,
+        prerequisites: t.prerequisites || undefined,
+        resources: resourcesByTask[t.id],
       };
 
       if (t.parent_task_id) {
@@ -146,12 +222,28 @@ export async function getGoalsAction(): Promise<Goal[]> {
         isCompleted: Boolean(m.is_completed),
         targetDate: m.target_date || undefined,
         tasks: tasksByMilestone[m.id] || [],
+        canvasX: m.canvas_x ?? undefined,
+        canvasY: m.canvas_y ?? undefined,
       };
 
       if (!milestonesByGoal[m.goal_id]) {
         milestonesByGoal[m.goal_id] = [];
       }
       milestonesByGoal[m.goal_id].push(milestone);
+    }
+
+    // Group the phase gates by goal. A goal with no rows is left `undefined`
+    // rather than given an empty array, because the two mean different things:
+    // absent asks for the linear chain a pre-canvas roadmap implies, while
+    // empty is a roadmap whose wires were all deliberately cut.
+    const dependenciesByGoal: Record<string, PhaseDependency[]> = {};
+    for (const d of dependencyRows) {
+      if (!dependenciesByGoal[d.goal_id]) dependenciesByGoal[d.goal_id] = [];
+      dependenciesByGoal[d.goal_id].push({
+        fromId: d.from_id,
+        toId: d.to_id,
+        generated: Boolean(d.is_generated),
+      });
     }
 
     // Build Goal objects
@@ -169,6 +261,7 @@ export async function getGoalsAction(): Promise<Goal[]> {
       whyStatement: g.why_statement || undefined,
       isArchived: Boolean(g.is_archived),
       milestones: milestonesByGoal[g.id] || [],
+      dependencies: dependenciesByGoal[g.id],
     }));
   } catch (error) {
     console.error('Error fetching user goals from Neon DB:', error);
@@ -176,16 +269,106 @@ export async function getGoalsAction(): Promise<Goal[]> {
   }
 }
 
+/** Load one owned roadmap for a goal switch without fetching the entire account. */
+export async function getGoalAction(goalId: string): Promise<Goal | null> {
+  if (!goalId) return null;
+  return (await getGoalsAction(goalId))[0] ?? null;
+}
+
+/** A bookmarked phase resolves through the authenticated owner, not local storage. */
+export async function getGoalByPhaseIdAction(phaseId: string): Promise<Goal | null> {
+  const sql = getDb();
+  if (!sql || !phaseId) return null;
+  const userId = await getEffectiveUserId();
+  try {
+    const rows = (await sql`
+      SELECT g.id
+      FROM milestones m JOIN goals g ON g.id = m.goal_id
+      WHERE m.id = ${phaseId} AND g.user_id = ${userId}
+      LIMIT 1
+    `) as { id: string }[];
+    return rows[0] ? getGoalAction(rows[0].id) : null;
+  } catch (error) {
+    console.error('Error finding phase owner:', error);
+    return null;
+  }
+}
+
+/** Lightweight account list plus the selected full roadmap in one action. */
+export async function getWorkspaceAction(preferredGoalId?: string | null): Promise<{
+  goals: Goal[];
+  stats: UserStats;
+  selectedGoalId: string | null;
+}> {
+  const sql = getDb();
+  if (!sql) return { goals: [], stats: await getUserStatsAction(), selectedGoalId: null };
+  const userId = await getEffectiveUserId();
+  try {
+    const [rows, stats] = await Promise.all([
+      sql`
+        SELECT g.id, g.user_id, g.title, g.original_prompt, g.description,
+          g.category, g.target_date, g.created_at, g.updated_at, g.icon,
+          g.color, g.why_statement, g.is_archived,
+          COALESCE(p.total_tasks, 0) AS total_tasks,
+          COALESCE(p.completed_tasks, 0) AS completed_tasks,
+          COALESCE(p.total_estimated_minutes, 0) AS total_estimated_minutes,
+          COALESCE(p.completed_minutes, 0) AS completed_minutes
+        FROM goals g
+        LEFT JOIN LATERAL (
+          SELECT COUNT(*) AS total_tasks,
+            COUNT(*) FILTER (WHERE t.is_completed) AS completed_tasks,
+            SUM(COALESCE(t.estimated_minutes, 15)) AS total_estimated_minutes,
+            SUM(COALESCE(t.estimated_minutes, 15)) FILTER (WHERE t.is_completed) AS completed_minutes
+          FROM tasks t WHERE t.goal_id = g.id
+        ) p ON true
+        WHERE g.user_id = ${userId}
+        ORDER BY g.created_at DESC
+      `.then((results) => results as GoalSummaryRow[]),
+      getUserStatsAction(),
+    ]);
+
+    if (!rows.length) return { goals: [], stats, selectedGoalId: null };
+    const selected = rows.find((row) => row.id === preferredGoalId) ?? rows[0];
+    const detailed = await getGoalAction(selected.id);
+    const goals = rows.map((row): Goal => {
+      if (row.id === selected.id && detailed) return detailed;
+      return {
+        id: row.id,
+        title: row.title,
+        originalPrompt: row.original_prompt || row.title,
+        description: row.description || undefined,
+        category: normalizeCategory(row.category),
+        targetDate: row.target_date || undefined,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        icon: normalizeCategory(row.icon || row.category),
+        color: row.color || undefined,
+        whyStatement: row.why_statement || undefined,
+        isArchived: Boolean(row.is_archived),
+        milestones: [],
+        progressSummary: {
+          totalTasks: Number(row.total_tasks),
+          completedTasks: Number(row.completed_tasks),
+          totalEstimatedMinutes: Number(row.total_estimated_minutes),
+          completedMinutes: Number(row.completed_minutes),
+        },
+      };
+    });
+    return { goals, stats, selectedGoalId: selected.id };
+  } catch (error) {
+    console.error('Error loading workspace:', error);
+    return { goals: [], stats: await getUserStatsAction(), selectedGoalId: null };
+  }
+}
+
 export async function createGoalAction(goal: Goal): Promise<boolean> {
   const sql = getDb();
   if (!sql) return false;
 
-  await initDbSchema();
   const userId = await getEffectiveUserId();
 
   try {
-    // Insert Goal with user_id
-    await sql`
+    const queries = [sql`
       INSERT INTO goals (id, user_id, title, original_prompt, description, category, target_date, created_at, updated_at, icon, color, why_statement, is_archived)
       VALUES (
         ${goal.id},
@@ -202,11 +385,10 @@ export async function createGoalAction(goal: Goal): Promise<boolean> {
         ${goal.whyStatement || null},
         ${Boolean(goal.isArchived)}
       )
-    `;
+    `];
 
-    // Insert Milestones and Tasks
     for (const milestone of goal.milestones || []) {
-      await sql`
+      queries.push(sql`
         INSERT INTO milestones (id, goal_id, title, description, order_num, is_completed, target_date)
         VALUES (
           ${milestone.id},
@@ -217,11 +399,11 @@ export async function createGoalAction(goal: Goal): Promise<boolean> {
           ${Boolean(milestone.isCompleted)},
           ${milestone.targetDate || null}
         )
-      `;
+      `);
 
       for (const task of milestone.tasks || []) {
-        await sql`
-          INSERT INTO tasks (id, milestone_id, goal_id, parent_task_id, title, description, estimated_minutes, energy_level, context, is_completed, completed_at, order_num, notes)
+        queries.push(sql`
+          INSERT INTO tasks (id, milestone_id, goal_id, parent_task_id, title, description, estimated_minutes, energy_level, context, is_completed, completed_at, order_num, notes, prerequisites)
           VALUES (
             ${task.id},
             ${milestone.id},
@@ -235,14 +417,15 @@ export async function createGoalAction(goal: Goal): Promise<boolean> {
             ${Boolean(task.isCompleted)},
             ${task.completedAt || null},
             ${task.order || 1},
-            ${task.notes || null}
+            ${task.notes || null},
+            ${task.prerequisites || null}
           )
-        `;
+        `);
 
         if (task.subtasks) {
           for (const sub of task.subtasks) {
-            await sql`
-              INSERT INTO tasks (id, milestone_id, goal_id, parent_task_id, title, description, estimated_minutes, energy_level, context, is_completed, completed_at, order_num, notes)
+            queries.push(sql`
+              INSERT INTO tasks (id, milestone_id, goal_id, parent_task_id, title, description, estimated_minutes, energy_level, context, is_completed, completed_at, order_num, notes, prerequisites)
               VALUES (
                 ${sub.id},
                 ${milestone.id},
@@ -256,14 +439,30 @@ export async function createGoalAction(goal: Goal): Promise<boolean> {
                 ${Boolean(sub.isCompleted)},
                 ${sub.completedAt || null},
                 ${sub.order || 1},
-                ${sub.notes || null}
+                ${sub.notes || null},
+                ${sub.prerequisites || null}
               )
-            `;
+            `);
           }
         }
       }
     }
 
+    /* The generator emits a chain, so the chain is written down. Reading a goal
+       with no rows here would synthesize the same edges anyway, but a roadmap
+       whose wires exist only as an inference cannot have one of them cut —
+       the first edit would have nothing to delete from. */
+    const chain = goal.dependencies ?? linearChain(goal.milestones || []);
+    for (const edge of chain) {
+      queries.push(sql`
+        INSERT INTO milestone_dependencies (goal_id, from_id, to_id, is_generated)
+        VALUES (${goal.id}, ${edge.fromId}, ${edge.toId}, ${edge.generated ?? true})
+        ON CONFLICT DO NOTHING
+      `);
+    }
+
+    // Neon sends the ordered statements in one request and commits atomically.
+    await sql.transaction(queries);
     return true;
   } catch (error) {
     console.error('Error inserting user goal into Neon DB:', error);
@@ -319,7 +518,7 @@ export async function addMilestoneAction(milestone: Milestone): Promise<boolean>
 
   try {
     await sql`
-      INSERT INTO milestones (id, goal_id, title, description, order_num, is_completed, target_date)
+      INSERT INTO milestones (id, goal_id, title, description, order_num, is_completed, target_date, canvas_x, canvas_y)
       VALUES (
         ${milestone.id},
         ${milestone.goalId},
@@ -327,7 +526,9 @@ export async function addMilestoneAction(milestone: Milestone): Promise<boolean>
         ${milestone.description || null},
         ${milestone.order || 1},
         ${Boolean(milestone.isCompleted)},
-        ${milestone.targetDate || null}
+        ${milestone.targetDate || null},
+        ${milestone.canvasX ?? null},
+        ${milestone.canvasY ?? null}
       )
     `;
     return true;
@@ -370,13 +571,218 @@ export async function deleteMilestoneAction(milestoneId: string): Promise<boolea
   }
 }
 
+/**
+ * Write down the chain a pre-canvas roadmap only implied.
+ *
+ * A goal created before this table has no rows, and reading it synthesizes the
+ * linear chain instead. The moment someone draws or cuts a single wire, that
+ * inference has to become real rows — otherwise the one explicit edge would be
+ * the *entire* graph on the next read, and five gates would vanish.
+ *
+ * `fallback` is what the client already resolved, so both sides agree on what
+ * the implied chain was.
+ */
+async function ensureDependencyRows(
+  sql: NonNullable<ReturnType<typeof getDb>>,
+  goalId: string,
+  fallback: PhaseDependency[]
+): Promise<void> {
+  if (!fallback.length) return;
+  const existing = (await sql`
+    SELECT 1 FROM milestone_dependencies WHERE goal_id = ${goalId} LIMIT 1
+  `) as unknown[];
+  if (existing.length > 0) return;
+
+  for (const edge of fallback) {
+    await sql`
+      INSERT INTO milestone_dependencies (goal_id, from_id, to_id, is_generated)
+      VALUES (${goalId}, ${edge.fromId}, ${edge.toId}, ${edge.generated ?? true})
+      ON CONFLICT DO NOTHING
+    `;
+  }
+}
+
+/**
+ * Where a phase sits on the canvas.
+ *
+ * Written on drop, not during the drag: the canvas holds the position
+ * optimistically while the pointer is down, so one write lands per gesture
+ * rather than one per frame.
+ */
+export async function updateMilestonePositionAction(
+  milestoneId: string,
+  x: number,
+  y: number
+): Promise<boolean> {
+  const sql = getDb();
+  if (!sql) return false;
+
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+
+  try {
+    await sql`
+      UPDATE milestones SET canvas_x = ${x}, canvas_y = ${y} WHERE id = ${milestoneId}
+    `;
+    return true;
+  } catch (error) {
+    console.error('Error saving phase position to Neon DB:', error);
+    return false;
+  }
+}
+
+/**
+ * Draw a gate: `toId` now waits on `fromId`.
+ *
+ * The cycle check runs here as well as in the canvas. The canvas refuses the
+ * drop so the user never sees an impossible wire, but this is the only guard
+ * that survives a second tab, a replayed action, or a client that skipped the
+ * check — and a cycle makes a phase its own prerequisite, locked forever with
+ * nothing in the UI able to say why.
+ */
+export async function addPhaseDependencyAction(
+  goalId: string,
+  fromId: string,
+  toId: string,
+  fallback: PhaseDependency[] = []
+): Promise<{ ok: boolean; reason?: string }> {
+  const sql = getDb();
+  if (!sql) return { ok: false, reason: 'No database connection.' };
+  if (fromId === toId) return { ok: false, reason: 'A phase cannot wait on itself.' };
+
+  try {
+    await ensureDependencyRows(sql, goalId, fallback);
+
+    const existing = (await sql`
+      SELECT goal_id, from_id, to_id FROM milestone_dependencies WHERE goal_id = ${goalId}
+    `) as DependencyRow[];
+
+    const edges: PhaseDependency[] = existing.map((d) => ({
+      fromId: d.from_id,
+      toId: d.to_id,
+    }));
+
+    if (edges.some((e) => e.fromId === fromId && e.toId === toId)) {
+      return { ok: true };
+    }
+    if (wouldCycle(edges, fromId, toId)) {
+      return { ok: false, reason: 'That connection would loop the roadmap back on itself.' };
+    }
+
+    await sql`
+      INSERT INTO milestone_dependencies (goal_id, from_id, to_id, is_generated)
+      VALUES (${goalId}, ${fromId}, ${toId}, FALSE)
+      ON CONFLICT DO NOTHING
+    `;
+    return { ok: true };
+  } catch (error) {
+    console.error('Error adding phase dependency to Neon DB:', error);
+    return { ok: false, reason: 'Could not save that connection.' };
+  }
+}
+
+/**
+ * Cut a gate. The downstream phase unlocks if nothing else feeds it.
+ *
+ * Refuses on the generated spine. That chain is the roadmap the agent produced
+ * — the order the work actually has to happen in — and cutting a link in it
+ * would silently unlock everything downstream of the break. The UI does not
+ * offer the cut, and this is the guard that holds when the UI is not the one
+ * asking.
+ */
+export async function removePhaseDependencyAction(
+  goalId: string,
+  fromId: string,
+  toId: string,
+  fallback: PhaseDependency[] = []
+): Promise<{ ok: boolean; reason?: string }> {
+  const sql = getDb();
+  if (!sql) return { ok: false, reason: 'No database connection.' };
+
+  try {
+    await ensureDependencyRows(sql, goalId, fallback);
+
+    const rows = (await sql`
+      SELECT goal_id, from_id, to_id, is_generated
+      FROM milestone_dependencies
+      WHERE goal_id = ${goalId} AND from_id = ${fromId} AND to_id = ${toId}
+    `) as DependencyRow[];
+
+    if (rows.length === 0) return { ok: true };
+    if (rows[0].is_generated) {
+      return {
+        ok: false,
+        reason: 'That link is part of the generated roadmap and cannot be removed.',
+      };
+    }
+
+    await sql`
+      DELETE FROM milestone_dependencies
+      WHERE goal_id = ${goalId} AND from_id = ${fromId} AND to_id = ${toId}
+    `;
+    return { ok: true };
+  } catch (error) {
+    console.error('Error removing phase dependency from Neon DB:', error);
+    return { ok: false, reason: 'Could not remove that connection.' };
+  }
+}
+
+/**
+ * Delete a phase and heal the graph around it.
+ *
+ * Cutting a node out of a chain would otherwise strand everything downstream:
+ * the rows vanish by cascade, the phase that waited on it now waits on nothing,
+ * and a roadmap silently unlocks its own ending. Bridging first keeps the plan
+ * the user drew — A → B → C, minus B, is A → C.
+ */
+export async function deletePhaseAction(
+  goalId: string,
+  milestoneId: string,
+  fallback: PhaseDependency[] = []
+): Promise<boolean> {
+  const sql = getDb();
+  if (!sql) return false;
+
+  try {
+    await ensureDependencyRows(sql, goalId, fallback);
+
+    const rows = (await sql`
+      SELECT goal_id, from_id, to_id FROM milestone_dependencies WHERE goal_id = ${goalId}
+    `) as DependencyRow[];
+
+    const upstream = rows.filter((r) => r.to_id === milestoneId);
+    const downstream = rows.filter((r) => r.from_id === milestoneId);
+
+    for (const from of upstream) {
+      for (const to of downstream) {
+        if (from.from_id === to.to_id) continue;
+        // The bridge is part of the spine only if both halves it replaces
+        // were: removing a phase from the middle of the generated chain must
+        // leave a generated chain, not a cuttable link where the spine was.
+        const generated = Boolean(from.is_generated && to.is_generated);
+        await sql`
+          INSERT INTO milestone_dependencies (goal_id, from_id, to_id, is_generated)
+          VALUES (${goalId}, ${from.from_id}, ${to.to_id}, ${generated})
+          ON CONFLICT DO NOTHING
+        `;
+      }
+    }
+
+    // The edges touching this phase go with it, by cascade.
+    await sql`DELETE FROM milestones WHERE id = ${milestoneId}`;
+    return true;
+  } catch (error) {
+    console.error('Error deleting phase from Neon DB:', error);
+    return false;
+  }
+}
+
 export async function addTaskAction(task: TaskItem): Promise<boolean> {
   const sql = getDb();
   if (!sql) return false;
 
   try {
     await sql`
-      INSERT INTO tasks (id, milestone_id, goal_id, parent_task_id, title, description, estimated_minutes, energy_level, context, is_completed, completed_at, order_num, notes)
+      INSERT INTO tasks (id, milestone_id, goal_id, parent_task_id, title, description, estimated_minutes, energy_level, context, is_completed, completed_at, order_num, notes, prerequisites)
       VALUES (
         ${task.id},
         ${task.milestoneId},
@@ -390,12 +796,70 @@ export async function addTaskAction(task: TaskItem): Promise<boolean> {
         ${Boolean(task.isCompleted)},
         ${task.completedAt || null},
         ${task.order || 1},
-        ${task.notes || null}
+        ${task.notes || null},
+        ${task.prerequisites || null}
       )
     `;
     return true;
   } catch (error) {
     console.error('Error adding task to Neon DB:', error);
+    return false;
+  }
+}
+
+/** Replace a breakdown in one transaction, including links restored by Undo. */
+export async function replaceSubtasksAction(
+  parentTaskId: string,
+  previousIds: string[],
+  next: TaskItem[]
+): Promise<boolean> {
+  const sql = getDb();
+  if (!sql) return false;
+  const userId = await getEffectiveUserId();
+
+  try {
+    const [parent] = (await sql`
+      SELECT t.goal_id, t.milestone_id
+      FROM tasks t JOIN goals g ON g.id = t.goal_id
+      WHERE t.id = ${parentTaskId} AND g.user_id = ${userId}
+      LIMIT 1
+    `) as { goal_id: string; milestone_id: string }[];
+    if (!parent) return false;
+
+    const queries = [sql`
+      DELETE FROM tasks
+      WHERE parent_task_id = ${parentTaskId} AND id = ANY(${previousIds})
+    `];
+    for (const step of next) {
+      queries.push(sql`
+        INSERT INTO tasks (id, milestone_id, goal_id, parent_task_id, title, description, estimated_minutes, energy_level, context, is_completed, completed_at, order_num, notes, prerequisites)
+        VALUES (
+          ${step.id}, ${parent.milestone_id}, ${parent.goal_id}, ${parentTaskId},
+          ${step.title}, ${step.description || null}, ${step.estimatedMinutes || 5},
+          ${step.energyLevel || 'low'}, ${step.context || 'quick_win'},
+          ${Boolean(step.isCompleted)}, ${step.completedAt || null},
+          ${step.order || 1}, ${step.notes || null}, ${step.prerequisites || null}
+        )
+      `);
+      for (const resource of step.resources ?? []) {
+        queries.push(sql`
+          INSERT INTO task_resources (id, task_id, title, url, kind, source, why, minutes)
+          VALUES (
+            ${resource.id}, ${step.id}, ${resource.title}, ${resource.url},
+            ${resource.kind || 'article'}, ${resource.source || null},
+            ${resource.why || null}, ${resource.minutes ?? null}
+          )
+          ON CONFLICT (task_id, url) DO UPDATE SET
+            title = EXCLUDED.title, kind = EXCLUDED.kind,
+            source = EXCLUDED.source, why = EXCLUDED.why,
+            minutes = EXCLUDED.minutes
+        `);
+      }
+    }
+    await sql.transaction(queries);
+    return true;
+  } catch (error) {
+    console.error('Error replacing task breakdown:', error);
     return false;
   }
 }
@@ -414,12 +878,48 @@ export async function updateTaskAction(taskId: string, updates: Partial<TaskItem
         energy_level = COALESCE(${updates.energyLevel ?? null}, energy_level),
         context = COALESCE(${updates.context ?? null}, context),
         is_completed = COALESCE(${updates.isCompleted ?? null}, is_completed),
-        completed_at = COALESCE(${updates.completedAt ?? null}, completed_at)
+        completed_at = COALESCE(${updates.completedAt ?? null}, completed_at),
+        notes = COALESCE(${updates.notes ?? null}, notes),
+        order_num = COALESCE(${updates.order ?? null}, order_num)
       WHERE id = ${taskId}
     `;
     return true;
   } catch (error) {
     console.error('Error updating task in Neon DB:', error);
+    return false;
+  }
+}
+
+/**
+ * Persist a new running order for one phase's actions.
+ *
+ * Order is not cosmetic here: `scoreTask` subtracts `(order - 1) * 5` in both
+ * the canvas graph and the next-action engine, so moving an action up genuinely
+ * makes it likelier to be promoted. Written as one batch because a reorder is
+ * one gesture — leaving half of it applied would reshuffle the list under the
+ * person who just arranged it.
+ */
+export async function reorderTasksAction(
+  ordered: { id: string; order: number }[]
+): Promise<boolean> {
+  const sql = getDb();
+  if (!sql) return false;
+  if (!ordered.length) return true;
+
+  try {
+    const ids = ordered.map((t) => t.id);
+    const orders = ordered.map((t) => t.order);
+    await sql`
+      UPDATE tasks AS t
+      SET order_num = v.order_num
+      FROM (
+        SELECT UNNEST(${ids}::text[]) AS id, UNNEST(${orders}::int[]) AS order_num
+      ) AS v
+      WHERE t.id = v.id
+    `;
+    return true;
+  } catch (error) {
+    console.error('Error reordering tasks in Neon DB:', error);
     return false;
   }
 }
@@ -456,6 +956,102 @@ export async function toggleTaskAction(taskId: string, isCompleted: boolean, com
   }
 }
 
+/**
+ * Attach research findings to an action.
+ *
+ * Upsert rather than insert: researching the same action twice is a normal
+ * thing to do, and the second run reliably turns up one or two pages the first
+ * one already found. The unique index on (task_id, url) makes that a refresh of
+ * the existing row instead of a duplicate, and `why` is worth refreshing —
+ * the agent's reason is written against whatever was asked for this time.
+ *
+ * Returns the rows as stored, so the caller can render exactly what persisted
+ * rather than what it hoped would.
+ */
+export async function addTaskResourcesAction(
+  taskId: string,
+  resources: Omit<TaskResource, 'id' | 'taskId' | 'addedAt'>[]
+): Promise<TaskResource[]> {
+  const sql = getDb();
+  if (!sql || !resources.length) return [];
+
+  const userId = await getEffectiveUserId();
+
+  try {
+    const uniqueResources = [...new Map(resources.map((resource) => [resource.url, resource])).values()];
+    const queries = uniqueResources.map((resource) => {
+      const id = `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      /* INSERT ... SELECT rather than VALUES, so the row only lands if the task
+         belongs to this user. A resource id is guessable and the agent supplies
+         the content, which is exactly the combination that should not be able
+         to write into someone else's roadmap. A task that is not theirs selects
+         no rows, so the statement is a silent no-op. */
+      return sql`
+        INSERT INTO task_resources (id, task_id, title, url, kind, source, why, minutes)
+        SELECT
+          ${id},
+          t.id,
+          ${resource.title},
+          ${resource.url},
+          ${resource.kind || 'article'},
+          ${resource.source || null},
+          ${resource.why || null},
+          ${resource.minutes ?? null}
+        FROM tasks t
+        JOIN goals g ON g.id = t.goal_id
+        WHERE t.id = ${taskId} AND g.user_id = ${userId}
+        ON CONFLICT (task_id, url) DO UPDATE SET
+          title = EXCLUDED.title,
+          kind = EXCLUDED.kind,
+          source = EXCLUDED.source,
+          why = EXCLUDED.why,
+          minutes = EXCLUDED.minutes
+        RETURNING id, task_id, title, url, kind, source, why, minutes, added_at
+      `;
+    });
+    const results = await sql.transaction(queries);
+    const rows = results.flatMap((result) => result as TaskResourceRow[]);
+
+    return rows.map((r) => ({
+      id: r.id,
+      taskId: r.task_id,
+      title: r.title,
+      url: r.url,
+      kind: (r.kind as ResourceKind) || 'article',
+      source: r.source || '',
+      why: r.why || '',
+      minutes: r.minutes ?? undefined,
+      addedAt: r.added_at,
+    }));
+  } catch (error) {
+    console.error('Error saving task resources to Neon DB:', error);
+    return [];
+  }
+}
+
+export async function deleteTaskResourceAction(resourceId: string): Promise<boolean> {
+  const sql = getDb();
+  if (!sql) return false;
+
+  const userId = await getEffectiveUserId();
+
+  try {
+    // Scoped the same way the insert is: the id alone must not be enough.
+    await sql`
+      DELETE FROM task_resources r
+      USING tasks t, goals g
+      WHERE r.id = ${resourceId}
+        AND t.id = r.task_id
+        AND g.id = t.goal_id
+        AND g.user_id = ${userId}
+    `;
+    return true;
+  } catch (error) {
+    console.error('Error deleting task resource from Neon DB:', error);
+    return false;
+  }
+}
+
 export async function getUserStatsAction(): Promise<UserStats> {
   const defaultStats: UserStats = {
     completedTasksCount: 0,
@@ -468,7 +1064,6 @@ export async function getUserStatsAction(): Promise<UserStats> {
   const sql = getDb();
   if (!sql) return defaultStats;
 
-  await initDbSchema();
   const userId = await getEffectiveUserId();
 
   try {

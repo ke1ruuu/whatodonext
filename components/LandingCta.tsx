@@ -20,12 +20,12 @@ export function LandingCta({ variant }: { variant: 'hero' | 'close' }) {
   if (isLoaded && isSignedIn) {
     return (
       <>
-        <Link href="/app" className="btn btn-primary cta-shine">
+        <Link href="/space" className="btn btn-primary cta-shine">
           Open your goals
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
         {variant === 'close' && (
-          <Link href="/app/new" className="btn btn-outline">
+          <Link href="/space/new" className="btn btn-outline">
             Add a goal
           </Link>
         )}

@@ -27,7 +27,7 @@ Users interact with the app in three contexts:
 The app is used in short bursts (5-15 minutes) for task management and extended sessions (25-90 minutes) for deep work focus.
 
 ## Capabilities and Constraints
-- Goal decomposition into milestones with automatic task breakdown into 3 atomic micro-steps
+- Goal decomposition into milestones, every task arriving already broken into 2–4 atomic micro-steps, with an agent conversation to re-split any of them
 - Context-based filtering: time available (max minutes), energy level (low/medium/high), task context (quick_win/deep_work/creative/admin/research)
 - Focus mode timer with ambient sounds (whitenoise, rain, ocean, cafe)
 - Persistent local storage for goals, tasks, and stats

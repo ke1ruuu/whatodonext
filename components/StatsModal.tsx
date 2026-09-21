@@ -3,6 +3,7 @@
 import React, { useEffect } from 'react';
 import { UserStats, Goal } from '@/types';
 import { soundFX } from '@/lib/soundFX';
+import { calculateGoalProgress } from '@/lib/goalProgress';
 import {
   X,
   Flame,
@@ -25,37 +26,29 @@ export const StatsModal: React.FC<StatsModalProps> = ({
   stats,
   goals,
 }) => {
-  if (!isOpen) return null;
-
   const totalGoals = goals.length;
   let totalTasks = 0;
   let completedTasks = 0;
 
-  goals.forEach((g) => {
-    g.milestones?.forEach((m) => {
-      m.tasks?.forEach((t) => {
-        totalTasks++;
-        if (t.isCompleted) completedTasks++;
-        if (t.subtasks) {
-          t.subtasks.forEach((sub) => {
-            totalTasks++;
-            if (sub.isCompleted) completedTasks++;
-          });
-        }
-      });
-    });
+  goals.forEach((goal) => {
+    const progress = calculateGoalProgress(goal);
+    totalTasks += progress.totalTasks;
+    completedTasks += progress.completedTasks;
   });
 
   const completionPct = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
   // Escape closes the sheet — the platform expectation for a dialog.
   useEffect(() => {
+    if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
 
   return (
     <div className="scrim animate-fade-in z-50 flex items-center justify-center p-4 sm:p-6" role="dialog" aria-modal="true" aria-label="Progress">
@@ -168,4 +161,3 @@ export const StatsModal: React.FC<StatsModalProps> = ({
     </div>
   );
 };
-

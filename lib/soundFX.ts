@@ -1,12 +1,20 @@
 // Pure Web Audio API Sound Effects & Ambient Generator
 // Provides tactile Apple-like clicks, chimes, and focus soundscapes without external audio assets.
 
+export type AmbientType = 'none' | 'whitenoise' | 'rain' | 'ocean' | 'cafe';
+
+/** Ambient headroom, and the ramp every level change rides. A step would click. */
+const AMBIENT_CEILING = 0.15;
+const AMBIENT_FADE = 0.18;
+
 class SoundFXEngine {
   private ctx: AudioContext | null = null;
   private isMuted: boolean = false;
   private ambientSource: AudioNode | null = null;
   private ambientGain: GainNode | null = null;
-  private currentAmbientType: string = 'none';
+  private currentAmbientType: AmbientType = 'none';
+  /** The level the bed sits at when audible, so mute and volume never rebuild it. */
+  private ambientVolume: number = 0.3;
 
   private initCtx() {
     if (typeof window === 'undefined') return null;
@@ -24,9 +32,45 @@ class SoundFXEngine {
 
   public setMuted(muted: boolean) {
     this.isMuted = muted;
-    if (muted && this.ambientGain) {
-      this.ambientGain.gain.setValueAtTime(0, this.ctx?.currentTime || 0);
+    // The bed keeps playing while muted — only its gain moves — so unmuting has to
+    // put the level back. Setting gain to 0 and never restoring it left the
+    // soundscape silent for the rest of the session with its tile still lit.
+    this.rampAmbient();
+  }
+
+  /** Where the ambient bed should sit right now. */
+  private ambientTarget(): number {
+    return this.isMuted ? 0 : this.ambientVolume * AMBIENT_CEILING;
+  }
+
+  /** Moves the live bed to that target. No reallocation, no discontinuity. */
+  private rampAmbient() {
+    const gain = this.ambientGain;
+    const ctx = this.ctx;
+    if (!gain || !ctx) return;
+    try {
+      const t = ctx.currentTime;
+      gain.gain.cancelScheduledValues(t);
+      gain.gain.setValueAtTime(gain.gain.value, t);
+      gain.gain.linearRampToValueAtTime(this.ambientTarget(), t + AMBIENT_FADE);
+    } catch {}
+  }
+
+  /**
+   * Volume alone. Routing this through setAmbientSound meant every pointer event on
+   * the slider tore down the graph and refilled a two-second noise buffer — hundreds
+   * of thousands of Math.random() writes per drag, and an audible break in the bed
+   * each time. This rides the gain node setAmbientSound already keeps.
+   */
+  public setAmbientVolume(volume: number) {
+    this.ambientVolume = Math.max(0, Math.min(1, volume));
+    if (this.currentAmbientType === 'none') return;
+    // Volume coming back up after a muted or zero-volume start, with no bed to ride.
+    if (!this.ambientGain) {
+      this.setAmbientSound(this.currentAmbientType, this.ambientVolume);
+      return;
     }
+    this.rampAmbient();
   }
 
   public getMuted(): boolean {
@@ -170,15 +214,17 @@ class SoundFXEngine {
   }
 
   // Ambient sound synthesizer for Zen Focus Mode
-  public setAmbientSound(type: 'none' | 'whitenoise' | 'rain' | 'ocean' | 'cafe', volume: number = 0.3) {
+  public setAmbientSound(type: AmbientType, volume: number = 0.3) {
     const ctx = this.initCtx();
     if (!ctx) return;
 
-    // Stop current ambient if playing
-    this.stopAmbient();
+    this.ambientVolume = Math.max(0, Math.min(1, volume));
+    // Fade the outgoing bed rather than cutting it, so switching soundscapes
+    // crossfades instead of clicking.
+    this.stopAmbient(AMBIENT_FADE);
     this.currentAmbientType = type;
 
-    if (type === 'none' || this.isMuted || volume <= 0) return;
+    if (type === 'none' || this.isMuted || this.ambientVolume <= 0) return;
 
     try {
       const bufferSize = 2 * ctx.sampleRate;
@@ -212,7 +258,8 @@ class SoundFXEngine {
         filter.frequency.setValueAtTime(1500, ctx.currentTime);
       }
 
-      gainNode.gain.setValueAtTime(volume * 0.15, ctx.currentTime);
+      gainNode.gain.setValueAtTime(0, ctx.currentTime);
+      gainNode.gain.linearRampToValueAtTime(this.ambientTarget(), ctx.currentTime + AMBIENT_FADE);
 
       whiteNoise.connect(filter);
       filter.connect(gainNode);
@@ -224,21 +271,61 @@ class SoundFXEngine {
     } catch {}
   }
 
-  public stopAmbient() {
-    if (this.ambientSource) {
-      try {
-        (this.ambientSource as AudioScheduledSourceNode).stop();
-        this.ambientSource.disconnect();
-      } catch {}
-      this.ambientSource = null;
-    }
-    if (this.ambientGain) {
-      try {
-        this.ambientGain.disconnect();
-      } catch {}
-      this.ambientGain = null;
-    }
+  /**
+   * Pass a fade to let the bed die away. The refs clear immediately either way, so a
+   * replacement can be built over the top while the old one is still ramping out.
+   */
+  public stopAmbient(fadeSeconds: number = 0) {
+    const src = this.ambientSource as AudioScheduledSourceNode | null;
+    const gain = this.ambientGain;
+    const ctx = this.ctx;
+
+    this.ambientSource = null;
+    this.ambientGain = null;
     this.currentAmbientType = 'none';
+
+    const release = () => {
+      try {
+        src?.stop();
+      } catch {}
+      try {
+        src?.disconnect();
+      } catch {}
+      try {
+        gain?.disconnect();
+      } catch {}
+    };
+
+    if (!src) {
+      try {
+        gain?.disconnect();
+      } catch {}
+      return;
+    }
+
+    if (fadeSeconds > 0 && ctx && gain) {
+      try {
+        const t = ctx.currentTime;
+        gain.gain.cancelScheduledValues(t);
+        gain.gain.setValueAtTime(gain.gain.value, t);
+        gain.gain.linearRampToValueAtTime(0, t + fadeSeconds);
+        src.stop(t + fadeSeconds);
+        // Release the graph only once it has actually gone quiet.
+        src.onended = () => {
+          try {
+            src.disconnect();
+          } catch {}
+          try {
+            gain.disconnect();
+          } catch {}
+        };
+      } catch {
+        release();
+      }
+      return;
+    }
+
+    release();
   }
 }
 

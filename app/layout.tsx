@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Inter, Architects_Daughter } from "next/font/google";
 import { ClerkProvider } from "@clerk/nextjs";
 import { RouteCursor } from "@/components/RouteCursor";
 import "./globals.css";
@@ -9,6 +9,18 @@ import "./globals.css";
    for every other platform, so the stack is a decision, not a fallback. */
 const inter = Inter({
   variable: "--font-inter",
+  subsets: ["latin"],
+  display: "swap",
+});
+
+/* The canvas writes in a hand. Excalidraw's own Virgil is not redistributable,
+   and Architects Daughter is the closest open equivalent — a drafting hand
+   rather than a script, which is what keeps a diagram legible. Confined to the
+   canvas: the surrounding UI stays in SF, exactly as Excalidraw keeps its
+   toolbars in the system face. */
+const hand = Architects_Daughter({
+  variable: "--font-hand",
+  weight: "400",
   subsets: ["latin"],
   display: "swap",
 });
@@ -79,7 +91,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${hand.variable}`} suppressHydrationWarning>
       <body className="min-h-screen">
         <RouteCursor />
         <ClerkProvider>

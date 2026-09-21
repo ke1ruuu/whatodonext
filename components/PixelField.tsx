@@ -9,7 +9,7 @@
  * progressively resolves and fades in with a tactile digital shimmer.
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
 
 const COLS = 16;
@@ -66,8 +66,9 @@ export function PixelField({ chosenIndex }: { chosenIndex: number }) {
     return ANCHORS[chosenIndex % ANCHORS.length];
   });
 
-  const lastUserInteraction = useRef<number>(Date.now());
+  const lastUserInteraction = useRef<number>(0);
   const trailRef = useRef<TrailPoint[]>([]);
+  const activeRef = useRef(false);
 
   // Update target immediately when user interacts with hero controls
   useEffect(() => {
@@ -92,6 +93,7 @@ export function PixelField({ chosenIndex }: { chosenIndex: number }) {
     if (reduced) return;
 
     const interval = setInterval(() => {
+      if (!activeRef.current) return;
       const now = Date.now();
       if (now - lastUserInteraction.current > 3200) {
         let nextTarget: [number, number];
@@ -128,13 +130,12 @@ export function PixelField({ chosenIndex }: { chosenIndex: number }) {
     originX: activeTarget[0],
     originY: activeTarget[1],
     active: true,
-    startTime: performance.now(),
+    startTime: 0,
     flashIntensity: 1.0,
   });
 
   // Pre-generate deterministic pixel properties
-  const pixelsRef = useRef<PixelData[]>([]);
-  if (pixelsRef.current.length === 0) {
+  const pixels = useMemo(() => {
     const arr: PixelData[] = [];
     for (let r = 0; r < ROWS; r++) {
       for (let c = 0; c < COLS; c++) {
@@ -159,8 +160,8 @@ export function PixelField({ chosenIndex }: { chosenIndex: number }) {
         });
       }
     }
-    pixelsRef.current = arr;
-  }
+    return arr;
+  }, []);
 
   // Trigger flash and expanding shockwave on target change
   useEffect(() => {
@@ -173,7 +174,7 @@ export function PixelField({ chosenIndex }: { chosenIndex: number }) {
     };
   }, [activeTarget]);
 
-  // Main Canvas Render Loop (120 FPS)
+  // Draw only while the desktop field is visible and the tab is active.
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -186,6 +187,9 @@ export function PixelField({ chosenIndex }: { chosenIndex: number }) {
     let width = 0;
     let height = 0;
     let dpr = 1;
+    let onScreen = false;
+    let running = false;
+    const desktop = window.matchMedia('(min-width: 1024px)');
 
     const handleResize = () => {
       const rect = container.getBoundingClientRect();
@@ -197,10 +201,6 @@ export function PixelField({ chosenIndex }: { chosenIndex: number }) {
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
     };
-
-    handleResize();
-    const resizeObserver = new ResizeObserver(handleResize);
-    resizeObserver.observe(container);
 
     const drawRoundRect = (
       c: CanvasRenderingContext2D,
@@ -222,7 +222,6 @@ export function PixelField({ chosenIndex }: { chosenIndex: number }) {
       prevTime = time;
 
       if (width === 0 || height === 0) {
-        animId = requestAnimationFrame(render);
         return;
       }
 
@@ -284,7 +283,6 @@ export function PixelField({ chosenIndex }: { chosenIndex: number }) {
         ctx.fill();
       }
 
-      const pixels = pixelsRef.current;
       const trails = trailRef.current;
 
       // Clean up old trails (older than 1.4s)
@@ -418,18 +416,51 @@ export function PixelField({ chosenIndex }: { chosenIndex: number }) {
 
       ctx.restore();
 
-      if (!reduced) {
+      if (running) {
         animId = requestAnimationFrame(render);
       }
     };
 
-    animId = requestAnimationFrame(render);
+    const sync = () => {
+      const shouldRun = onScreen && desktop.matches && !reduced &&
+        document.visibilityState === 'visible' && width > 0 && height > 0;
+      activeRef.current = shouldRun;
+      if (shouldRun && !running) {
+        running = true;
+        prevTime = performance.now();
+        animId = requestAnimationFrame(render);
+      } else if (!shouldRun && running) {
+        running = false;
+        cancelAnimationFrame(animId);
+      }
+      if (reduced && onScreen && desktop.matches && width > 0 && height > 0) {
+        render(performance.now());
+      }
+    };
+
+    handleResize();
+    const resizeObserver = new ResizeObserver(() => {
+      handleResize();
+      sync();
+    });
+    resizeObserver.observe(container);
+    const intersectionObserver = new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting;
+      sync();
+    }, { rootMargin: '160px 0px' });
+    intersectionObserver.observe(container);
+    document.addEventListener('visibilitychange', sync);
+    desktop.addEventListener('change', sync);
 
     return () => {
+      activeRef.current = false;
       cancelAnimationFrame(animId);
       resizeObserver.disconnect();
+      intersectionObserver.disconnect();
+      document.removeEventListener('visibilitychange', sync);
+      desktop.removeEventListener('change', sync);
     };
-  }, [reduced, activeTarget]);
+  }, [reduced, activeTarget, pixels]);
 
   /* --- Scroll parallax on the container --- */
   const { scrollY } = useScroll();

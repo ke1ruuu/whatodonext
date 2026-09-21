@@ -14,13 +14,25 @@ export function loadActiveGoalId(): string | null {
   }
 }
 
-export function saveActiveGoalId(id: string): void {
+export function saveActiveGoalId(id: string | null): void {
   if (typeof window === 'undefined') return;
+  if (!id) {
+    try {
+      localStorage.removeItem(STORAGE_KEYS.ACTIVE_GOAL_ID);
+    } catch (e) {
+      console.error('Failed to clear active goal id', e);
+    }
+    document.cookie = `${STORAGE_KEYS.ACTIVE_GOAL_ID}=; Path=/; Max-Age=0; SameSite=Lax`;
+    return;
+  }
   try {
     localStorage.setItem(STORAGE_KEYS.ACTIVE_GOAL_ID, id);
   } catch (e) {
     console.error('Failed to save active goal id', e);
   }
+  // Let the server render the selected roadmap on the next visit. The goal id
+  // is only a hint; every read still checks ownership in the database.
+  document.cookie = `${STORAGE_KEYS.ACTIVE_GOAL_ID}=${encodeURIComponent(id)}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`;
 }
 
 export function loadIsMuted(): boolean {
@@ -43,12 +55,14 @@ export function saveIsMuted(muted: boolean): void {
 }
 
 export function loadIsRailOpen(): boolean {
-  if (typeof window === 'undefined') return true;
+  // Closed by default: the workspace opens on the canvas, the way a drawing
+  // tool does. The rail is a drawer you pull out, not furniture that is always
+  // there — an explicit choice is remembered, absence of one is not.
+  if (typeof window === 'undefined') return false;
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.RAIL_OPEN);
-    return raw === null ? true : raw === 'true';
+    return localStorage.getItem(STORAGE_KEYS.RAIL_OPEN) === 'true';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -74,4 +88,5 @@ export function clearLocalSession(): void {
   } catch (e) {
     console.error('Failed to clear local session', e);
   }
+  document.cookie = `${STORAGE_KEYS.ACTIVE_GOAL_ID}=; Path=/; Max-Age=0; SameSite=Lax`;
 }

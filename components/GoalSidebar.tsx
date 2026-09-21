@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useClerk, useUser } from '@clerk/nextjs';
 import { Goal } from '@/types';
 import { CategoryIcon } from '@/components/CategoryIcon';
-import { calculateGoalProgress } from '@/lib/nextActionEngine';
+import { calculateGoalProgress } from '@/lib/goalProgress';
 import {
   Plus,
   Trash2,
@@ -24,10 +24,16 @@ function initial(name: string): string {
 }
 
 interface GoalSidebarProps {
-  /** The overlay sheet, below 1024px. */
+  /** The overlay sheet. Below 1024px in `rail` mode; at every width in `overlay`. */
   isOpen: boolean;
   /** The persistent rail, 1024px and up. Put away, it collapses to nothing. */
-  isRailOpen: boolean;
+  isRailOpen?: boolean;
+  /**
+   * `rail` is the two-column shell: a real column from 1024px up.
+   * `overlay` is for surfaces that own the whole viewport — the canvas draws to
+   * `inset: 0`, so a column laid out beside it ends up underneath it.
+   */
+  variant?: 'rail' | 'overlay';
   onClose: () => void;
   goals: Goal[];
   activeGoalId: string | null;
@@ -48,7 +54,8 @@ interface GoalSidebarProps {
  */
 export const GoalSidebar: React.FC<GoalSidebarProps> = ({
   isOpen,
-  isRailOpen,
+  isRailOpen = false,
+  variant = 'rail',
   onClose,
   goals,
   activeGoalId,
@@ -219,9 +226,13 @@ export const GoalSidebar: React.FC<GoalSidebarProps> = ({
           real account sheet, and the button beside it ends the real session. */}
       <div className="hairline-t flex items-center gap-1 p-2">
         {!isLoaded ? (
+          /* A placeholder shaped like the row it is standing in for, rather
+             than the word "Loading". The row is about to be an avatar and a
+             name; showing that silhouette is quieter than narrating it, and
+             it does not shift the layout when the real thing arrives. */
           <div className="row min-w-0 flex-1" aria-hidden="true">
-            <span className="avatar" />
-            <span className="type-label t-tertiary">Loading…</span>
+            <span className="avatar skeleton" />
+            <span className="skeleton skeleton-line" style={{ width: '7.5rem' }} />
           </div>
         ) : isSignedIn ? (
           <>
@@ -277,6 +288,8 @@ export const GoalSidebar: React.FC<GoalSidebarProps> = ({
     </>
   );
 
+  const overlay = variant === 'overlay';
+
   return (
     <>
       {/* From 1024px up: a real grid column. Closing it narrows the column to
@@ -284,18 +297,20 @@ export const GoalSidebar: React.FC<GoalSidebarProps> = ({
           nothing inside reflows on the way out. `inert` takes the closed rail
           out of the tab order — an invisible sidebar you can still tab into
           is worse than no sidebar. */}
-      <aside
-        className="rail hidden lg:block"
-        aria-label="Goals"
-        aria-hidden={!isRailOpen || undefined}
-        inert={!isRailOpen || undefined}
-      >
-        <div className="rail-inner">{body}</div>
-      </aside>
+      {!overlay && (
+        <aside
+          className="rail hidden lg:block"
+          aria-label="Goals"
+          aria-hidden={!isRailOpen || undefined}
+          inert={!isRailOpen || undefined}
+        >
+          <div className="rail-inner">{body}</div>
+        </aside>
+      )}
 
-      {/* Below 1024px it becomes an overlay sheet with outer padding and rounded border */}
+      {/* The sheet: below 1024px in rail mode, at every width in overlay mode. */}
       {isOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden p-3 flex">
+        <div className={`fixed inset-0 z-40 p-3 flex${overlay ? '' : ' lg:hidden'}`}>
           <button
             type="button"
             className="scrim animate-fade-in"

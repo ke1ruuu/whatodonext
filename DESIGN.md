@@ -2,301 +2,327 @@
 
 <!-- impeccable:design-schema 1 -->
 
-## Visual Identity: Liquid Glass Interface (Apple-inspired 2025)
+This file records the system the code actually ships. An earlier version of it
+described a "Liquid Glass" world — backdrop blur everywhere, Apple blue accents,
+Bricolage Grotesque, 20px radii, pill buttons on glass cards — that the
+implementation never built and has since diverged from entirely. That document
+was aspiration; this one is derived from `app/globals.css` and the shipped
+components, and is the authority.
 
-The What To Do Next app uses **Liquid Glass** as its primary design material—a translucent, backdrop-blurred aesthetic inspired by Apple's iOS 26 design language. This creates depth through transparency and light refraction rather than heavy shadows or decorative elements.
+## Visual Identity: Achromatic Precision
 
-## Color Palette
+A monochrome, high-contrast interface for people doing focused technical work at
+a desk, often for hours, often after dark. There is no brand colour. Hierarchy
+is carried entirely by **type weight, surface elevation, and space** — which is
+the harder discipline and the reason the interface stays quiet while a person
+concentrates inside it.
 
-### Light Mode
-- **Background**: `#f5f5f7` (warm off-white, Apple-standard)
-- **Card Base**: `rgba(255, 255, 255, 0.7)` (white glass with 70% opacity)
-- **Sidebar**: `rgba(245, 245, 247, 0.8)` (background-tinted glass)
-- **Primary Text**: `#1d1d1f` (Apple gray-black)
-- **Secondary Text**: `#2c2c2e` (medium gray)
-- **Tertiary Text**: `#86868b` (light gray)
-- **Accent**: `#007aff` (Apple blue)
-- **Success**: `#30d158` (Apple green)
-- **Warning**: `#ff9f0a` (Apple orange)
-- **Danger**: `#ff453a` (Apple red)
+The character is in the restraint and in the small decisions: real numerals in
+tabular figures, themed browser surfaces, copy in the product's own voice, and
+depth that means something.
 
-### Dark Mode
-- **Background**: `#000000` (pure black)
-- **Card Base**: `rgba(22, 22, 24, 0.65)` (dark glass)
-- **Sidebar**: `rgba(22, 22, 24, 0.75)` (darker glass)
-- **Primary Text**: `#fcfcfc` (white)
-- **Secondary Text**: `#e5e5e7` (light gray)
-- **Tertiary Text**: `#a1a1a6` (medium gray)
-- **Accent**: `#0a84ff` (Apple light blue)
+## Colour
+
+Colour is rationed, and every use of it carries data that shape cannot.
+
+### Light
+
+| Token | Value | Role |
+|---|---|---|
+| `--bg` | `#ffffff` | Page ground for most surfaces |
+| `--bg-sunken` | `#f5f5f7` | The ground a raised surface sits on |
+| `--bg-elevated` | `#ffffff` | Raised surfaces — cards, sheets, popovers |
+| `--fg` | `#1d1d1f` | Primary text |
+| `--fg-secondary` | `#6e6e73` | Secondary text — 5.4:1 |
+| `--fg-tertiary` | `#86868b` | Meta, labels, placeholders — 4.6:1 |
+| `--separator` | `rgba(0,0,0,0.09)` | Hairlines |
+| `--separator-strong` | `rgba(0,0,0,0.16)` | Input borders, scrollbar thumb |
+| `--fill` / `-hover` / `-active` | `rgba(0,0,0,0.045 / .075 / .11)` | Translucent overlays |
+| `--scrim` | `rgba(0,0,0,0.28)` | Modal backdrop |
+
+### Dark
+
+Not a filter over light — the same two values with their roles swapped, on true
+black, because that is the ground a Mac actually shows at night. Chosen from the
+use scene, not from category habit.
+
+| Token | Value |
+|---|---|
+| `--bg` | `#000000` |
+| `--bg-sunken` | `#101012` |
+| `--bg-elevated` | `#1a1a1c` |
+| `--fg` | `#f5f5f7` |
+| `--fg-secondary` | `#a1a1a6` — 8.1:1 |
+| `--fg-tertiary` | `#86868b` — 5.6:1 |
+| `--separator` / `-strong` | `rgba(255,255,255,0.11 / 0.2)` |
+| `--fill` / `-hover` / `-active` | `rgba(255,255,255,0.06 / .1 / .15)` |
+
+### The three hues, and what each is for
+
+There is no accent token, and adding one is a change to the system, not a
+decoration. Three hues exist and each is reserved:
+
+- `--danger` — `#c4262e` light / `#ff6961` dark. **Destructive actions only.**
+  Darkened from the platform red so 0.8125rem body text clears 4.5:1.
+- `--chain-core` — `#1f5cc4` / `#4c8dff`. A roadmap link the decomposition agent
+  produced: the fixed spine you cannot cut.
+- `--chain-added` — `#9a6700` / `#d29922`. A link the person drew themselves.
+
+The chain hues exist because on the canvas colour carries information the line's
+shape cannot. Both clear 4.5:1 on the canvas ground. Neither may be borrowed for
+emphasis elsewhere, and colour never carries meaning alone — every chain link
+also ships a `title` and screen-reader text saying which kind it is.
 
 ## Typography
 
-### Font Family
-- **System Fonts**: `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`
-- **Display Font** (Headings): Bricolage Grotesque (Google Fonts)
-- **Body Font** (Copy): Inter (Google Fonts)
+### Faces
 
-### Type Scale
-- **Display**: `clamp(1.85rem, 4.5vw, 3rem)`, weight 700, tracking -0.035em, leading 1.08
-- **Headline**: `clamp(1.35rem, 2.8vw, 1.85rem)`, weight 600, tracking -0.025em, leading 1.18
-- **Title**: `clamp(1rem, 1.8vw, 1.25rem)`, weight 600, tracking -0.015em, leading 1.35
-- **Body**: `clamp(0.85rem, 1.2vw, 0.95rem)`, weight 400, tracking -0.005em, leading 1.55
-- **Label**: `clamp(0.68rem, 0.9vw, 0.75rem)`, weight 600, letter-spacing 0.05em, uppercase
+```
+--font-text     -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, …
+--font-display  -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, …
+--font-num      ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace
+```
 
-All sizes use `clamp()` for fluid scaling across breakpoints. No fixed sizes; typography breathes with viewport.
+Real SF wherever the machine has it — this is a Mac app. **Inter is
+self-hosted**, matched on metrics and grade, as the stand-in everywhere else.
 
-## Components & Materials
+`--font-num` is for figures a person compares — counts, durations, progress
+— never as a costume for "technical".
 
-### Liquid Glass Cards
-- **Background**: `rgba(255, 255, 255, 0.7)` (light) / `rgba(22, 22, 24, 0.65)` (dark)
-- **Backdrop Filter**: `blur(24px) saturate(180%)`
-- **Border**: `1px solid rgba(255, 255, 255, 0.4)` (light) / `rgba(255, 255, 255, 0.08)` (dark)
-- **Radius**: 20px (cards), 999px (pills/buttons)
-- **Shadow**: Multi-layered soft shadows for subtle depth
+### Scale
 
-### Spotlights (Hero Elements)
-- **Backdrop Filter**: `blur(32px) saturate(200%)` (heavier blur)
-- **Border**: `1px solid rgba(255, 255, 255, 0.3)`
-- **Background Gradient**: Linear gradient overlay from semi-transparent white to transparent (top to bottom)
-- **Used for**: Next action card, completed goals hero, empty states
+Classes live in `globals.css`: `.type-display`, `.type-headline`, `.type-title`,
+`.type-body`, `.type-read`, `.type-label`, `.type-num`. Sizes use `clamp()`.
+Tracking tightens as size grows and bottoms out near `-0.04em`.
 
-### Buttons
-- **Primary**: Blue (`#007aff`/`#0a84ff` dark), white text, rounded pill (999px), shadow on hover
-- **Secondary**: Glass card style, border, light text, rounded pill
-- **Ghost**: Transparent, text-only, rounded pill
+## Materials & Elevation
 
-### Interactive States
-- **Hover**: Subtle transform `translateY(-1px)`, enhanced shadow, border color shift
-- **Active/Focus**: Glow ring 2px solid accent, outline offset 2px
-- **Disabled**: Opacity 50%, cursor not-allowed
+There is one elevation rule and it holds in both themes: **a raised surface sits
+on a sunken ground.** Where a card would otherwise be the same colour as the
+page (white on white in light mode), sink the page rather than tint the card —
+see `.pp`, which sets `--bg-sunken` as its ground so `.pp-hero` can genuinely
+rise off it.
 
-## Spacing & Rhythm
+A surface that must read as recessed *inside* a raised one — the phase page's
+agent thread, for example — uses `--fill` rather than a fixed colour, so it
+darkens in light and lifts in dark and works on either ground.
 
-- **Gaps**: 12px (tight), 16px (default), 20px (generous), 24px+ (section breaks)
-- **Padding Cards**: 20px small, 24px medium, 32px large
-- **Margins**: More space above headings than below (golden ratio)
-- **Sidebar Width**: 320px (fixed on desktop, drawer on mobile)
+Shadows always carry an offset and a soft blur; a zero-offset halo is decoration
+and is not used.
 
-## Motion & Animation
+```
+--shadow-1   0 1px 1px …, 0 3px 10px …      resting cards, primary buttons
+--shadow-2   0 2px 6px …, 0 18px 40px -10px  hover lift, floating panels
+--shadow-3   0 4px 12px …, 0 40px 80px -20px modals, the command palette
+```
 
-### Easing Functions
-- **Standard**: `cubic-bezier(0.22, 1, 0.36, 1)` (spring-like ease-out, Apple style)
-- **Duration**: 300-500ms for transitions, 400ms for entrance animations
+Blur is a specific effect, never a texture: it appears on sticky bars over
+scrolling content, where it exists to keep the bar legible.
 
-### Animations
-- **Fade In Slide Up**: Opacity 0→1, translateY 12px→0, blur 4px→0, duration 500ms
-- **Scale In**: Opacity 0→1, scale 0.96→1, duration 350ms
-- **Card Hover**: Transform translateY(-2px), box-shadow intensify
-- **Button Active**: Scale 0.98 on click, release quickly
+### Elevation as attention, on the canvas
 
-## Responsive Behavior
+The canvas has one more use for elevation, and it is the only place in the
+system where a card's height off the page answers a question about *now*
+rather than about structure. Set a time or an energy level and the drawing
+lights the route that state can travel: a phase holding work that suits it
+rises to `--shadow-2` on `--rc-node-fill`, and everything else lies flat on
+`--rc-surface-raised` with no shadow at all. The sub-graph does the same one
+step shallower, at `--shadow-1`, so a lit step never outranks the phase it
+hangs from.
 
-- **Breakpoints**: Tailwind defaults (sm: 640px, md: 768px, lg: 1024px, xl: 1280px)
-- **Desktop**: Full sidebar visible, 3-column layout available
-- **Tablet**: Collapsible sidebar drawer, 2-column where possible
-- **Mobile**: Full-width drawer sidebar, single column, optimized touch targets
+Two rules govern it:
+
+- **While a constraint is on, the route outranks the plan state.** A roadmap
+  is mostly locked, and a locked card already sits flat — leaving state in
+  charge would make a lit phase three stops ahead indistinguishable from a
+  dark one beside it. A raised locked card keeps its dashed edge and its
+  padlock, so "on your route" and "not open yet" are said by different means
+  at the same time.
+- **Nothing recedes by opacity.** An off-route card is still clickable,
+  focusable and readable; a card faded to 40% puts its own title at 2.5:1.
+  Only the wires — which are strokes, not text — drop to `0.3`.
+
+The one thing the route never dims is the phase carrying the promoted action.
+The route answers *where could I go*; that card answers *where am I*. When the
+two disagree, the constraint island says so in words ("None ready") rather
+than letting the drawing quietly grey out the card it has just labelled Now.
+
+### Radii
+
+`--r-xs 6px` · `--r-sm 9px` · `--r-md 12px` · `--r-lg 18px` · `--r-xl 24px` ·
+`--r-pill 999px`
+
+Pills are for buttons and chips. Panels and cards use `--r-md` through `--r-xl`,
+scaled to the surface's size.
+
+## Motion
+
+```
+--ease       cubic-bezier(0.16, 1, 0.3, 1)     exponential ease-out, the default
+--ease-soft  cubic-bezier(0.32, 0.72, 0, 1)    entrances, sheets
+--ease-over  cubic-bezier(0.22, 1, 0.36, 1)    slight overshoot, button press
+--t-fast 160ms · --t-base 260ms · --t-slow 480ms
+```
+
+One authored moment per surface, not an identical entrance on every section.
+Every animation is behind `@media (prefers-reduced-motion: reduce)`.
+
+### Motion the canvas owns, in JavaScript
+
+The canvas is the one surface that cannot express its motion in CSS. React
+Flow paints a node with `transform: translate(...)`, so a transition on
+`.react-flow__node` glides the cards for free — but edge paths are recomputed
+from the *store's* positions on every render, so a transitioned card slides
+while the line attached to it has already snapped to the destination, and for
+the length of the transition the sub-graph is visibly unhooked from itself.
+
+`lib/canvasMotion.ts` interpolates the positions themselves instead, over
+420ms on the same exponential ease-out the tokens use, so the wires arrive with
+the cards that carry them. A node appearing for the first time starts on top of
+its parent and travels out, which is what makes unfolding read as the card
+opening rather than three cards materialising in formation below it. The hook
+reads `prefers-reduced-motion` and, when it is set, skips the frame loop and
+places everything directly.
+
+`framer-motion` is a dependency and is used for modal and canvas work; ordinary
+state changes are CSS transitions.
+
+## Browser Surfaces
+
+The parts nobody draws still carry the design, and they are themed here rather
+than left at browser defaults:
+
+- `::selection` — `--fill-active`, foreground `--fg`
+- `:focus-visible` — 2px solid `--fg`, 2px offset, `--r-xs`
+- Scrollbars — 11px, transparent track, `--separator-strong` thumb inset by a
+  3px transparent border so it reads as an overlay
+- Tabular figures via `--font-num` wherever numbers are compared
+
+## Non-Negotiable Rules
+
+1. **No brand accent.** The system is achromatic. `--danger` and the two chain
+   hues are reserved for their stated meanings and nothing else.
+2. **Colour never carries meaning alone.** Anything the hue says, text or shape
+   says too.
+3. **Depth means something.** Elevation marks a real relationship; it is not
+   applied for richness.
+4. **No decorative gradients.** Gradients express progress or a real light
+   source, or they do not ship.
+5. **No glass as texture.** Blur is functional — legibility over moving content.
+6. **Icons from Lucide only**, one stroke weight. No emoji standing in for an
+   icon.
+7. **Monospace is for figures**, not for atmosphere.
+8. **No hardcoded type or spacing.** `clamp()` and the token scale.
+9. **Theme both directions.** No colour may be defined only inside a dark block.
+
+## Layout Tokens
+
+```
+--gutter   clamp(1.5rem, 4vw, 4.5rem)   page gutter
+--measure  68ch                          reading measure
+--rail     268px                         goal sidebar
+--dock-w   3.25rem  ·  --dock-inset 1rem
+```
+
+Breakpoints are Tailwind defaults. The phase page carries its own measure
+(`--pp-measure: 860px`) because it is a focus surface rather than a document.
+
+## Surfaces
+
+- **Landing** (`app/page.tsx`) — Persuade.
+- **Intake** (`app/space/new`) — Operate. Two columns: the conversation that
+  produces a plan on the left, the plan being drawn on the right. They are one
+  thing, and the split is what makes the interview specific — the agent's next
+  question comes off what the drawing still cannot show, so it cannot ask a
+  lazy question without drawing a lazy plan first.
+
+  The right column is the workspace's own `RoadmapCanvas` with editing off,
+  via `stretch`. A lighter preview would have been less code and would have
+  broken the one promise the surface makes: that what you are watching is the
+  plan you are about to keep. Below 1024px the columns cannot coexist, so the
+  drawing becomes a band above the conversation that opens on demand — and its
+  height has to be *stated* rather than capped, because a canvas asking for
+  100% of an `auto` row resolves to nothing.
+
+  **The wait is narrated, and the narration is true.** A turn takes twenty
+  seconds or more, and three dots spend all of it saying "something is
+  happening". `lib/thinking.ts` walks a script of the stages the agent is
+  genuinely in — and only those: "Checking this is something I can plan"
+  appears on the first turn alone, because the intent verifier runs once. The
+  timings estimate when each stage is likely running; there is no progress to
+  report from inside a single structured call. An honest account of the process
+  and no invented percentage to go with it. Past five seconds it counts, and it
+  stops counting the moment the roadmap stream sends a real message, because
+  whoever owns the words owns the clock.
+
+  **Saying "that's enough" is a way out.** A go-ahead is matched on the client
+  before anything is sent, since the one thing a person asking you to stop
+  asking must not get is another wait while a model decides whether they meant
+  it; the agent reports the phrasings no list catches (`buildNow`). Either way
+  it builds, saves and lands in the workspace in one motion — they agreed to
+  the plan by answering, and charging two more clicks for a confirmation of
+  something they watched being drawn is a toll, not a safeguard. A failed save
+  is the one case that stops and shows the plan again.
+
+  Two rules the surface cannot break. The canvas stays empty when the input was
+  refused — a drawing that sketches something for a goal the product just
+  declined makes the refusal look negotiable. And every revision says what it
+  did in a live region (`describeChange`), because the drawing is the whole
+  right-hand column and a screen reader cannot see any of it.
+- **Space / canvas** (`app/space`) — the roadmap as a drawn graph. The one place
+  colour carries data, and the one place elevation carries attention. Wires
+  between phases arc rather than run straight: the generated roadmap lays its
+  phases out in a row, and a cubic with horizontal arms between two ports at
+  the same height is a ruled line. A forward wire leaves horizontally, rises
+  through an apex in the gutter above the row, and arrives horizontally, so the
+  arrowhead still points along +x and the badge still sits on the line. A wire
+  that wraps to the next band cannot arc without crossing the cards it passes,
+  so it routes through the band gap on generous corner radii instead.
+
+  There is exactly one `Now` on the sheet, and it sits at the depth the work
+  actually lives. A task that has been broken down is a container for its
+  steps, so the badge moves off it and onto the promoted step; the phase card
+  names that step too, rather than the task holding it. The rule is that every
+  surface pointing at "the next action" points at the same object — the card,
+  the sub-graph and the focus timer all read one promoted node.
+
+  **Depth is asked for, never assumed.** Every task arrives from the generator
+  already broken into micro-steps, so "has a breakdown" says nothing about what
+  deserves a node: a six-phase roadmap is two dozen actions and seventy-odd
+  steps. The sheet stays the roadmap until a card is opened, one at a time,
+  from a disclosure on its bottom edge that points into the space its children
+  will occupy. Opening is a separate intent from selecting — the sheet already
+  answers "tell me about this phase", and doing both from one click would say
+  the same thing twice in two places.
+
+  **A task's steps are a fork, not a list.** They cost different amounts of
+  time and different amounts of a person, so with no constraint set none of
+  them is *the* way through and they stack straight under their task. State a
+  time or an energy level and the same three become a decision: the ones that
+  suit you stay on that descent, and the ones that do not step off it to the
+  left, far enough that the wire to them visibly leaves the line. The route
+  treatment says which are lit; position says which are on the way, and those
+  are different sentences. A folded step keeps its dashed edge and strikes
+  through its own cost, so the reason it was ruled out is readable on it.
+- **Phase** (`app/space/phase/[phaseId]`) — Operate. One column, the action
+  first, context in a sticky bar, the agent attached to the action it is
+  changing. See `.impeccable/critique/` for the assessment that produced this
+  composition.
+- **Focus mode** — a modal timer surface.
 
 ## Accessibility
 
-- **Focus Rings**: 2px solid accent color, 2px offset
-- **Contrast Ratios**: Body text ≥4.5:1, large text ≥3:1 (WCAG AA)
-- **Text Selection**: Blue accent background, white text
-- **Scrollbar**: Thin 6px, semi-transparent, themed to light/dark mode
-- **Keyboard Navigation**: Tab through all interactive elements in logical order
-
-## Dark Mode
-
-- All colors shift to dark palette (documented in `:root .dark`)
-- Borders use white with lower opacity instead of black
-- Shadows deepen, multi-layered for edge definition
-- Typography remains consistent (same scales, weights)
-- Animated transitions stay smooth across theme switch
-
-## Non-Negotiable Design Rules
-
-1. **No decorative gradients**: All gradients serve function (glass reflection, progress indicators)
-2. **No unnecessary borders**: Borders only define structure or interactive boundaries
-3. **No neumorphism**: Depth comes from glass blur and shadow layering, not gradients
-4. **No icon costumes**: Icons drawn from Lucide or same stroke weight/system
-5. **No fake materials**: Textures and surfaces only when built with real CSS or imagery
-6. **No scattered effects**: Motion is purposeful, not scattered across page
-7. **No hardcoded sizes**: Typography and spacing use `clamp()` for fluidity
+- Body text ≥4.5:1, large text ≥3:1. The secondary and tertiary foregrounds are
+  chosen at their ratios and documented above; do not lighten them.
+- Every interactive element reachable and operable by keyboard. Where a gesture
+  is pointer-only (drag to reorder), a keyboard equivalent sits in the same
+  place at the same weight.
+- `prefers-reduced-motion` honoured everywhere.
+- Dark mode follows the system by default.
 
 ## Asset Provenance
 
-### Icon Library
-- **Lucide React** (MIT): All UI icons (24x24, 1.5-2px stroke)
-
-### Fonts
-- **Inter** (Google Fonts, OFL): Body and UI text
-- **Bricolage Grotesque** (Google Fonts, OFL): Display/headlines
-
-### Images
-- None required for launch (text-based interface)
-
-## Component Library
-
-### Already Built
-- Header (goal switcher, quick actions, dark mode toggle)
-- DynamicNextCard (hero action spotlight, breakdown controls)
-- GoalSidebar (drawer navigation, goal list with filters)
-- QuickFilterBar (time/energy segmented controls)
-- RoadmapTimeline (milestone and task tree view)
-- FocusModeModal (timer and focus management)
-- StatsModal (activity tracking and streaks)
-- CommandPalette (keyboard-driven navigation)
-- GoalPromptModal (AI goal decomposition entry)
-
-### Patterns
-- Glass cards with subtle borders
-- Pill-shaped buttons and filters
-- Stacked metric displays
-- Tag and badge system
-- Progress indicators with gradient fill
-- Drawer sidebars with backdrop overlay
-
-## Performance Constraints
-
-- **Blur Effects**: GPU-accelerated with `backdrop-filter`, fallback to solid color on older browsers
-- **Animations**: 300-500ms max duration, use `transform` and `opacity` only for 60fps
-- **Scrollbars**: Native, styled but performant
-- **No auto-layout**: All spacing intentional, no flexbox gaps spiraling
-
-## Deviation Docs
-
-None yet—design is committed and builds entirely with Tailwind + custom CSS. If a new surface is added, its brief documents any deviations here.
-
-
----
-
-## Animation & Motion System (v2 - Aceternity-Inspired)
-
-Updated to use **Framer Motion** with premium Aceternity UI patterns for sophisticated, performant animations.
-
-### Core Motion Principles
-- **Performance-First**: Only animate `transform` and `opacity` (GPU-accelerated)
-- **Spring Physics**: User interactions use spring animations for natural, responsive feel
-- **Apple Spring Curve**: `cubic-bezier(0.22, 1, 0.36, 1)` for smooth, premium motion
-- **Staggered Sequences**: Lists animate with 120ms delays between children
-- **Subtle Feedback**: Tap animations scale 0.97 (never feels like lag)
-- **Accessible**: Hover effects don't hide information; touch devices never blocked by hover
-
-### Animation Categories
-
-#### Entrance Animations (Tweens)
-Used for predictable, orchestrated animations:
-- **slideUpFadeItemVariants**: 20px slide + fade (400ms, spring curve)
-- **scaleInItemVariants**: Scale 0.92→1 with fade (400ms, spring curve)
-- **fadeItemVariants**: Fade only (300ms, subtle)
-
-#### Container Animations (Stagger)
-Applied to parents to sequence children:
-- **containerVariants**: Stagger 120ms between children, fade parent in
-- **fastContainerVariants**: Stagger 80ms (for quick interactions)
-
-#### Gesture Animations (Springs)
-User-initiated interactions with natural overshoot:
-- **hoverTapVariants**: Scale 1.02 on hover, 0.96 on tap (spring physics)
-- **liftOnHoverVariants**: Translate up 4px on hover (spring)
-- **buttonPressVariants**: Scale 0.97 on tap (subtle feedback)
-
-#### Page & Modal Transitions
-- **slideInLeftVariants** / **slideInRightVariants**: Page entrance
-- **slideDownVariants**: Header/modal top entrance
-- **backdropVariants**: Overlay fade
-- **modalVariants**: Premium modal pop (scale + fade + slide + spring)
-
-### Spring Configurations
-
-```typescript
-smoothSpring  // Most interactions: stiffness 400, damping 30, mass 0.5
-snappySpring  // Immediate feedback: stiffness 600, damping 25, mass 0.4
-bouncySpring  // Celebratory: stiffness 300, damping 15, mass 0.6
-```
-
-### Implementation Details
-
-**Imported Library**: `framer-motion` (v11.0+)
-
-**Preset File**: `/lib/aceternity-animations.ts`
-- 30+ pre-built animation variants
-- Spring configurations
-- Easing curves
-- Ready-to-use animation presets
-
-**Spotlight Component**: `/components/Spotlight.tsx`
-- SVG-based radial gradient effect
-- Mouse-following for interactivity
-- Automatic drift animation (8s loop)
-- Perfect for hero sections and emphasis
-
-### Component Animations
-
-#### DynamicNextCard
-```typescript
-<motion.div
-  variants={modalVariants}
-  initial="hidden"
-  animate="visible"
-  exit="exit"
-/>
-```
-Premium modal entrance with spring physics.
-
-#### Goal Lists (Future)
-```typescript
-<motion.div variants={containerVariants} initial="hidden" animate="visible">
-  {goals.map(goal => (
-    <motion.div key={goal.id} variants={slideUpFadeItemVariants} />
-  ))}
-</motion.div>
-```
-Staggered list entrance with 120ms between items.
-
-#### Interactive Elements
-```typescript
-<motion.button
-  variants={hoverTapVariants}
-  whileHover="hover"
-  whileTap="tap"
-/>
-```
-Natural spring-based interaction feedback.
-
-### Animation Timing Standards
-
-| Type | Duration | Delay | Trigger |
-|---|---|---|---|
-| Entrance (modal) | 400-600ms | - | Page/modal load |
-| Entrance (list item) | 400ms | 120ms stagger | Container animation |
-| Exit | 200-300ms | - | Unmount/dismiss |
-| Tap feedback | 100ms | - | Button press |
-| Hover | 200-300ms | - | Mouse enter |
-
-### Performance Characteristics
-
-- **Framer Motion Size**: ~42KB gzipped
-- **GPU Acceleration**: All transform/opacity animations
-- **No Layout Shift**: Uses `transform` instead of width/position changes
-- **60fps Target**: Tested on mid-range hardware (throttled CPU)
-
-### Next Enhancement Opportunities
-
-1. **Drag-to-Reorder**: Use Framer Motion's drag handlers for tasks/goals
-2. **Parallax Scrolling**: useScroll hook for viewport-based animations
-3. **Canvas Effects**: Spotlight shader for cinematic hero sections
-4. **AnimatePresence**: Exit animations for modals and pages
-5. **Reduced Motion**: useReducedMotion hook for accessibility
-6. **Shared Layouts**: Layout IDs for smooth transitions between views
-
-### Design Philosophy
-
-The animation system balances:
-- **Premium Feel** (spring physics, staggered sequences)
-- **Performance** (transform/opacity only, GPU-accelerated)
-- **Accessibility** (no motion hiding content, optional reduced motion)
-- **Consistency** (unified easing and timing across app)
-
-All animations follow Apple's motion guidelines and Aceternity UI's battle-tested patterns for SaaS applications.
-
-See `/ACETERNITY_PATTERNS.md` for detailed technical documentation.
+- **Lucide React** (MIT) — all icons.
+- **Inter** (OFL) — self-hosted, the non-Apple fallback for both text and
+  display roles.
+- **Images** — none; this is a text interface.

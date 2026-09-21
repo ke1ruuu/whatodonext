@@ -1,134 +1,88 @@
-/**
- * Changing appearance, from the switch outward.
- *
- * Flipping `.dark` on <html> is instant — every token changes on the same
- * frame, and the whole page changes colour at once with no indication of what
- * caused it. That is the one moment in this product where a hard cut is a lie:
- * the user pressed a specific button, and the change belongs to that button.
- *
- * So the flip is wrapped in a view transition. The browser holds a picture of
- * the appearance being left, the class is set underneath it, and the new
- * appearance is revealed by a circle grown from the centre of the control that
- * was pressed until it clears the furthest corner of the viewport. The old
- * appearance is not animated at all — it simply sits there and is covered,
- * which is why the sweep reads as one surface arriving over another rather than
- * as a cross-fade.
- *
- * The stripping of the browser's default cross-fade lives in `globals.css`
- * under "Appearance, swept from the switch"; the two halves only work together.
- *
- * Anything the effect needs and cannot have — a browser without the API, or an
- * OS asking for less motion — falls back to the instant flip, which was the
- * whole behaviour before this file existed.
- */
+/** Circular theme reveal. Its animation is declared in globals.css so the
+ * first captured frame is already clipped at the toggle, before JS resumes. */
 
-/** Where the sweep starts, in viewport coordinates. */
+/** The initiating control and its position in viewport coordinates. */
 export interface Origin {
   x: number;
   y: number;
-  /** The pressed control's own radius, so the sweep starts at its edge. */
-  r?: number;
+  element?: Element;
 }
 
-/**
- * The system's soft curve — the same one as `--ease-soft`, spelled out because
- * the Web Animations API takes a curve and not a custom property.
- *
- * Not `--ease`, which is the exponential ease-out everything else on the page
- * arrives on. That curve is 55% travelled in its first tenth, which is right
- * for a small thing appearing and wrong for a wave crossing a whole screen —
- * it leaves the button like a shot and then crawls. This one accelerates in,
- * holds an even speed through the middle where most of the screen is, and
- * settles at the far corner.
- */
-const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+let activeTransition: ViewTransition | null = null;
 
-/**
- * Long enough to watch the appearance travel — most of a second and a bit — and
- * still short enough that the page is never held hostage by a switch.
- */
-const DURATION = 1100;
-
-/**
- * The centre of the control that was pressed. Read it synchronously inside the
- * event handler — React clears `currentTarget` once the handler returns.
- */
+/** Save currentTarget while React's event handler still owns it. */
 export function originOf(el: Element | null | undefined): Origin | null {
-  if (!el) return null;
+  if (!el?.isConnected) return null;
   const rect = el.getBoundingClientRect();
-  if (rect.width === 0 && rect.height === 0) return null;
+  if (rect.width === 0 || rect.height === 0) return null;
   return {
     x: rect.left + rect.width / 2,
     y: rect.top + rect.height / 2,
-    r: Math.min(rect.width, rect.height) / 2,
+    element: el,
   };
 }
 
-/**
- * Run `apply` — which must set the appearance synchronously — underneath a
- * circular reveal centred on `origin`, or on the middle of the viewport when
- * the switch that was pressed has no position of its own.
- */
+/** apply must commit the theme and its React state synchronously. */
 export function runThemeTransition(origin: Origin | null, apply: () => void): void {
-  const canTransition =
-    typeof document !== 'undefined' &&
-    typeof document.startViewTransition === 'function';
+  activeTransition?.skipTransition();
 
-  const reduced =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  if (!canTransition || reduced) {
+  if (
+    typeof document === 'undefined' ||
+    typeof document.startViewTransition !== 'function' ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
     apply();
     return;
   }
 
-  /* Some switches have no position — the command palette flips appearance from
-     a list row that is about to be unmounted. Those sweep from the middle of
-     the screen, which is still a place the change came from. */
-  const from: Origin =
-    origin ?? { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+  const root = document.documentElement;
+  // Settle color/layout transitions BEFORE measuring. Disabling an in-flight
+  // nav transition can move the toggle hundreds of pixels from the click.
+  root.setAttribute('data-theme-transition', '');
+  const from = (origin?.element ? originOf(origin.element) : origin) ??
+    originOf(document.querySelector('[data-theme-toggle]'));
 
-  const transition = document.startViewTransition(() => {
+  const clear = () => {
+    root.removeAttribute('data-theme-transition');
+    root.style.removeProperty('--theme-reveal-x');
+    root.style.removeProperty('--theme-reveal-y');
+    root.style.removeProperty('--theme-reveal-radius');
+  };
+
+  // A missing or detached control has no meaningful reveal origin.
+  if (!from) {
+    activeTransition = null;
+    clear();
     apply();
-  });
+    return;
+  }
 
-  transition.ready
-    .then(() => {
-      const { x, y } = from;
+  const { x, y } = from;
+  const radius = Math.hypot(
+    Math.max(x, window.innerWidth - x),
+    Math.max(y, window.innerHeight - y)
+  ) + 1;
+  root.style.setProperty('--theme-reveal-x', `${x}px`);
+  root.style.setProperty('--theme-reveal-y', `${y}px`);
+  root.style.setProperty('--theme-reveal-radius', `${radius}px`);
 
-      /* The distance to the furthest corner. A switch in the top right has to
-         throw the circle all the way to the bottom left, so the radius is
-         measured, not guessed. */
-      const radius = Math.hypot(
-        Math.max(x, window.innerWidth - x),
-        Math.max(y, window.innerHeight - y)
-      );
+  let transition: ViewTransition;
+  try {
+    transition = document.startViewTransition(apply);
+  } catch {
+    activeTransition = null;
+    clear();
+    apply();
+    return;
+  }
+  activeTransition = transition;
 
-      /* Starting at the switch's own radius rather than at nothing. A circle
-         growing from 0px spends its first frames as a speck under the pointer,
-         which reads as a pop; starting at the size of the control it came out
-         of, the button itself is the first thing to change. */
-      const start = from.r ?? 0;
-
-      document.documentElement.animate(
-        {
-          clipPath: [
-            `circle(${start}px at ${x}px ${y}px)`,
-            `circle(${radius}px at ${x}px ${y}px)`,
-          ],
-        },
-        {
-          duration: DURATION,
-          easing: EASE,
-          pseudoElement: '::view-transition-new(root)',
-        }
-      );
-    })
-    .catch(() => {
-      /* Pressing the switch again mid-sweep skips the transition in flight.
-         The class was already set inside the callback, so the appearance is
-         correct either way and there is nothing to undo. */
-    });
+  const cleanup = () => {
+    // A skipped transition must not clear a newer reveal's coordinates.
+    if (activeTransition !== transition) return;
+    activeTransition = null;
+    clear();
+  };
+  void transition.finished.then(cleanup, cleanup);
+  void transition.ready.catch(() => transition.skipTransition());
 }

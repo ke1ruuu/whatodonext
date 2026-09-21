@@ -145,6 +145,7 @@ export const Header: React.FC<HeaderProps> = ({
         type="button"
         className="btn-icon"
         onClick={(event) => onToggleDarkMode(originOf(event.currentTarget))}
+        data-theme-toggle
         title={isDarkMode ? 'Switch to light' : 'Switch to dark'}
       >
         {isDarkMode ? (

@@ -44,6 +44,19 @@
     --fill-active: rgba(0, 0, 0, 0.11);
     --scrim: rgba(0, 0, 0, 0.28);
 
+    /* The one hue in an achromatic system, and it is reserved: destructive
+       actions only. Darkened from the platform red so 0.8125rem body text on
+       the page ground clears 4.5:1. */
+    --danger: #c4262e;
+
+    /* --- CHAIN ------------------------------------------------------------
+       The canvas is achromatic except here, where colour is carrying data the
+       shape cannot: which links are the roadmap's fixed spine and which ones
+       you drew and may cut. Both clear 4.5:1 on the canvas ground, because the
+       wire badges set text in them. */
+    --chain-core: #1f5cc4;
+    --chain-added: #9a6700;
+
     /* --- DEPTH -----------------------------------------------------------
        Offset plus soft blur, always. Nothing floats on a flat halo. */
     --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.03), 0 3px 10px rgba(0, 0, 0, 0.045);
@@ -104,6 +117,11 @@
     --fill-hover: rgba(255, 255, 255, 0.1);
     --fill-active: rgba(255, 255, 255, 0.15);
     --scrim: rgba(0, 0, 0, 0.55);
+
+    --danger: #ff6961;
+
+    --chain-core: #4c8dff;
+    --chain-added: #d29922;
 
     --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.4), 0 3px 10px rgba(0, 0, 0, 0.5);
     --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.5), 0 18px 40px -10px rgba(0, 0, 0, 0.7);
@@ -834,46 +852,55 @@
 
    The reveal covers the viewport, so the overlay must not eat the clicks that
    land on it while the sweep is running. */
-::view-transition-image-pair(root) {
+/* Commit theme colors together; per-control fades inside the live snapshot
+   compete with the reveal and keep repainting the page during its sweep. */
+:root[data-theme-transition],
+:root[data-theme-transition] *,
+:root[data-theme-transition] *::before,
+:root[data-theme-transition] *::after {
+  transition: none !important;
+}
+
+:root[data-theme-transition]::view-transition-group(root) {
+  animation: none;
+}
+
+:root[data-theme-transition]::view-transition-image-pair(root) {
   isolation: auto;
 }
 
-::view-transition-old(root),
-::view-transition-new(root) {
+:root[data-theme-transition]::view-transition-old(root),
+:root[data-theme-transition]::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
 }
 
-::view-transition-old(root) {
+:root[data-theme-transition]::view-transition-old(root) {
   z-index: 0;
 }
 
-::view-transition-new(root) {
+:root[data-theme-transition]::view-transition-new(root) {
   z-index: 1;
+  will-change: clip-path;
+  /* The mask exists on the first frame, without a ready -> JS -> paint gap. */
+  clip-path: circle(0px at var(--theme-reveal-x) var(--theme-reveal-y));
+  animation: theme-reveal 360ms linear both;
 }
 
-::view-transition {
+@keyframes theme-reveal {
+  to {
+    clip-path: circle(var(--theme-reveal-radius) at var(--theme-reveal-x) var(--theme-reveal-y));
+  }
+}
+
+:root[data-theme-transition]::view-transition {
   pointer-events: none;
 }
 
-/* The sun and the moon are the same button, so the swap is turned rather than
-   cut — the icon arrives out of the same corner the sweep leaves from. Keyed
-   on the appearance in React, so a remount replays it. Timed under the sweep
-   and on the same soft curve, so the two are one gesture and not two. */
+/* The reveal uncovers the new icon with the rest of the theme. A second icon
+   animation would hide its origin and keep moving after the sweep ends. */
 .theme-icon-swap {
   display: inline-flex;
-  animation: theme-icon-in 760ms var(--ease-soft) both;
-}
-
-@keyframes theme-icon-in {
-  from {
-    opacity: 0;
-    transform: rotate(-100deg) scale(0.55);
-  }
-  to {
-    opacity: 1;
-    transform: rotate(0deg) scale(1);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -933,6 +960,341 @@
    are plain prose on the page, not bubbles, so the reading column stays a
    reading column and only the visitor's own words get a container.
    ========================================================================== */
+
+/* ==========================================================================
+   Intake — the goal conversation, and the plan it draws
+   ==========================================================================
+
+   Two columns: the conversation on the left, the plan being sketched on the
+   right. They are one thing. The questions the agent asks come from what the
+   drawing still cannot show, so the column on the right is not a preview of
+   the work — it is the reason the work gets specific.
+
+   The right column is the workspace's own canvas with editing off. A second,
+   lighter visualisation would have been cheaper and would have quietly broken
+   the promise the surface makes: that this is the plan you are about to keep.
+   ========================================================================== */
+.intake {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--bg);
+}
+
+.intake-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--separator);
+}
+
+/* The goal, once there is one, sitting in the bar the way a document title
+   does — so the thing being planned stays on screen after it has scrolled out
+   of the conversation. */
+.intake-bar-goal {
+  min-width: 0;
+  margin-left: auto;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--separator);
+  font-size: 0.8125rem;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40ch;
+}
+
+.intake-split {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The conversation is where the work happens; the drawing is the proof, and it
+   is the artifact, so it takes the larger half once there is room for two. */
+@media (min-width: 1024px) {
+  .intake-split {
+    grid-template-columns: minmax(26rem, 40%) minmax(0, 1fr);
+  }
+}
+
+.intake-talk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.intake-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+}
+
+/* One measure for the thread and the composer, so the question and the answer
+   box share an edge all the way down. */
+.intake-thread {
+  width: 100%;
+  max-width: 40rem;
+  margin-inline: auto;
+  padding-inline: clamp(1.25rem, 4vw, 2rem);
+}
+
+.intake-scroll .intake-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding-block: 2.5rem 2rem;
+}
+
+/* ---- the wait ----
+   A turn takes twenty seconds or more and the dots alone spend all of it
+   saying "something is happening". The line beside them names the stage the
+   agent is actually in, and after five seconds it starts counting, because at
+   that point how long is a real question and a number answers it better than
+   any amount of reassurance. */
+.intake-thinking {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 1.5rem;
+  color: var(--fg-tertiary);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.intake-thinking-text {
+  animation: thinking-in var(--t-base) var(--ease) both;
+}
+
+@keyframes thinking-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Tabular, because it is a number that changes in place and digits that shift
+   width turn a quiet clock into a twitch at the edge of vision. */
+.intake-thinking-time {
+  font-family: var(--font-num);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+  opacity: 0.75;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intake-thinking-text {
+    animation: none;
+  }
+}
+
+.intake-composer {
+  flex: none;
+  position: relative;
+  padding-block: 0.5rem 1.25rem;
+  background: var(--bg);
+}
+
+.intake-composer::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: 2.5rem;
+  background: linear-gradient(to top, var(--bg), transparent);
+  pointer-events: none;
+}
+
+.intake-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-bottom: 0.625rem;
+}
+
+.intake-notice {
+  margin-bottom: 0.5rem;
+  padding-inline: 0.25rem;
+  color: var(--danger);
+}
+
+.intake-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.625rem;
+  padding-inline: 0.25rem;
+  min-height: 1.75rem;
+}
+
+.intake-foot > :first-child {
+  margin-right: auto;
+}
+
+.intake-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* ---- the plan, drawn ---- */
+.intake-sketch {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--rc-surface);
+  border-top: 1px solid var(--separator);
+}
+
+@media (min-width: 1024px) {
+  .intake-sketch {
+    border-top: 0;
+    border-left: 1px solid var(--separator);
+  }
+}
+
+.intake-sketch-head {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem clamp(1rem, 2vw, 1.25rem);
+  border-bottom: 1px solid var(--separator);
+}
+
+.intake-sketch-sub {
+  margin-top: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.intake-sketch-head > :first-child {
+  margin-right: auto;
+}
+
+.intake-sketch-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+
+.intake-blank {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: clamp(1.5rem, 5vw, 3rem);
+  text-align: center;
+  /* The canvas's own dot grid, so an empty right column reads as the sheet
+     before anything is on it rather than as a panel that failed to load. */
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    var(--separator-strong) 1.1px,
+    transparent 0
+  );
+  background-size: 20px 20px;
+}
+
+.intake-blank p {
+  max-width: 34ch;
+}
+
+/* What the conversation has established, under the drawing. Rows, not cards:
+   these are facts about one thing, and boxing each of them would turn a short
+   list into a grid of containers. */
+.intake-facts {
+  flex: none;
+  display: grid;
+  gap: 0.0625rem;
+  /* Bounded in absolute terms, not as a share of the column: these rows are
+     the proof the conversation was listening and they earn their place, but
+     the drawing is the subject and a percentage lets a long brief take half
+     of it on a short window. */
+  max-height: clamp(7rem, 30%, 15rem);
+  overflow-y: auto;
+  padding: 0.75rem clamp(1rem, 2vw, 1.25rem) 1rem;
+  border-top: 1px solid var(--separator);
+  /* Elevated, not `--bg`. These rows are a reading surface resting on the
+     canvas ground, and `--bg` is white in light and true black in dark — so it
+     lifted in one theme and cut a hole in the other. `--bg-elevated` is lighter
+     than `--rc-surface` in both. */
+  background: var(--bg-elevated);
+}
+
+.intake-fact {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 0.75rem;
+  padding-block: 0.3125rem;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.intake-fact + .intake-fact {
+  border-top: 1px solid var(--separator);
+}
+
+.intake-fact dt {
+  color: var(--fg-tertiary);
+}
+
+.intake-fact dd {
+  color: var(--fg-secondary);
+  min-width: 0;
+}
+
+/* ---- the phone ----
+   Two columns cannot coexist under 1024px, so the drawing becomes a band above
+   the conversation that opens on demand. Closed it still says how many phases
+   there are, which is the part that has to survive: the signal that answering
+   is building something. */
+@media (max-width: 1023px) {
+  .intake-split {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .intake-sketch {
+    order: -1;
+  }
+
+  /* A definite height, not a maximum.
+
+     The band's grid row is `auto`, so the section is as tall as its content —
+     and its content is a canvas asking to be 100% of a box that has not been
+     given a size yet. That circle resolves to zero: the drawing vanishes and
+     the brief rows slide up under the header. Stating the height breaks it. */
+  .intake-sketch[data-open="true"] {
+    height: 50dvh;
+  }
+
+  /* The drawing is what the band is for. The brief keeps a couple of rows and
+     its scrollbar; on a phone it is reference, not the subject. */
+  .intake-facts {
+    max-height: 7rem;
+  }
+
+  .intake-sketch[data-open="false"] .intake-sketch-body,
+  .intake-sketch[data-open="false"] .intake-facts {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .intake-sketch-toggle {
+    display: none;
+  }
+}
 
 .chat {
   display: flex;
@@ -1152,7 +1514,10 @@
 
 .dock {
   position: fixed;
-  right: var(--dock-inset);
+  /* Left, and over the canvas rather than beside it: with the rail closed by
+     default the workspace is the whole viewport, so the dock is an island on
+     the drawing the way Excalidraw's toolbar is. */
+  left: var(--dock-inset);
   top: 50%;
   transform: translateY(-50%);
   z-index: 30;
@@ -1543,27 +1908,15 @@ img.avatar {
 
 /* ==========================================================================
    CUSTOM ROUTE CURSORS
-   - /app, /hub (authenticated workspace): Architect / Drafting Pencil cursor
    - / (landing page): Decision target crosshair cursor
    - /sign-in, /sign-up (authentication): Passkey / Security Key cursor
+
+   The workspace is deliberately absent. /space uses the platform's own
+   cursors, so grab, grabbing, crosshair over a port and text over a field each
+   mean what they mean — a single bitmap with `!important` overrode all four.
    ========================================================================== */
 
-/* 1. Pencil Cursor Mode (/app & /hub) */
-.cursor-mode-pencil,
-.cursor-mode-pencil * {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 2px 3px rgba(0,0,0,0.6))'%3E%3Cpath d='M7 25L23.5 8.5l3 3L10 28l-6 1 3-4z' fill='%2318181b' stroke='%23ffffff' stroke-width='1.4' stroke-linejoin='round'/%3E%3Cpath d='M7 25l-3 4 4-1z' fill='%23e4e4e7' stroke='%23ffffff' stroke-width='0.8'/%3E%3Cpolygon points='4,29 6,28.5 5,27.5' fill='%23000000'/%3E%3Ccircle cx='4' cy='28.5' r='1' fill='%23ffffff'/%3E%3Cpath d='M23.5 8.5l2-2a2.12 2.12 0 0 1 3 3l-2 2-3-3z' fill='%2327272a' stroke='%23ffffff' stroke-width='1.4'/%3E%3C/g%3E%3C/svg%3E") 4 28, auto !important;
-}
-
-.cursor-mode-pencil a,
-.cursor-mode-pencil button,
-.cursor-mode-pencil [role='button'],
-.cursor-mode-pencil input,
-.cursor-mode-pencil textarea,
-.cursor-mode-pencil select {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 2px 4px rgba(0,0,0,0.7))'%3E%3Cpath d='M6 24L24 6l3 3L9 27l-6 1 3-4z' fill='%23000000' stroke='%23ffffff' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M6 24l-3 4 4-1z' fill='%23ffffff'/%3E%3Ccircle cx='3' cy='28' r='1.2' fill='%23ffffff' stroke='%23000000' stroke-width='0.5'/%3E%3Cpath d='M24 6l2-2a2.12 2.12 0 0 1 3 3l-2 2-3-3z' fill='%23ffffff' stroke='%23000000' stroke-width='1'/%3E%3C/g%3E%3C/svg%3E") 3 28, pointer !important;
-}
-
-/* 2. Precision Decision Target Cursor Mode (Landing Page /) */
+/* 1. Crosshair Cursor Mode (landing) */
 .cursor-mode-crosshair,
 .cursor-mode-crosshair * {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 1px 2px rgba(0,0,0,0.6))'%3E%3Ccircle cx='16' cy='16' r='8' stroke='%23ffffff' stroke-width='1.2' stroke-dasharray='3 2' fill='none'/%3E%3Ccircle cx='16' cy='16' r='8' stroke='%23000000' stroke-width='0.6' fill='none'/%3E%3Ccircle cx='16' cy='16' r='2' fill='%23ffffff' stroke='%23000000' stroke-width='0.8'/%3E%3Cline x1='16' y1='3' x2='16' y2='6' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round'/%3E%3Cline x1='16' y1='26' x2='16' y2='29' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round'/%3E%3Cline x1='3' y1='16' x2='6' y2='16' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round'/%3E%3Cline x1='26' y1='16' x2='29' y2='16' stroke='%23ffffff' stroke-width='1.5' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E") 16 16, crosshair !important;
@@ -1577,7 +1930,7 @@ img.avatar {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 2px 4px rgba(0,0,0,0.7))'%3E%3Ccircle cx='16' cy='16' r='10' stroke='%23ffffff' stroke-width='1.6' fill='rgba(255,255,255,0.1)'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%23ffffff' stroke='%23000000' stroke-width='1'/%3E%3Cline x1='16' y1='2' x2='16' y2='5' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3Cline x1='16' y1='27' x2='16' y2='30' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3Cline x1='2' y1='16' x2='5' y2='16' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3Cline x1='27' y1='16' x2='30' y2='16' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E") 16 16, pointer !important;
 }
 
-/* 3. Passkey / Key Cursor Mode (/sign-in & /sign-up) */
+/* 2. Passkey / Key Cursor Mode (/sign-in & /sign-up) */
 .cursor-mode-auth,
 .cursor-mode-auth * {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 2px 4px rgba(0,0,0,0.6))'%3E%3Ccircle cx='9' cy='9' r='6' fill='%2318181b' stroke='%23ffffff' stroke-width='1.4'/%3E%3Ccircle cx='9' cy='9' r='2.2' fill='%23ffffff'/%3E%3Cpath d='M13.5 13.5L25 25l-2 2-1.5-1.5-2 2-1.5-1.5-2 2-2.5-2.5 10.5-10.5' fill='%2318181b' stroke='%23ffffff' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E") 4 4, auto !important;
@@ -1591,3 +1944,3470 @@ img.avatar {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32' fill='none'%3E%3Cg filter='drop-shadow(0 2px 5px rgba(0,0,0,0.8))'%3E%3Ccircle cx='9' cy='9' r='6.5' fill='%23ffffff' stroke='%23000000' stroke-width='1.5'/%3E%3Ccircle cx='9' cy='9' r='2.5' fill='%23000000'/%3E%3Cpath d='M13.5 13.5L25 25l-2 2-1.5-1.5-2 2-1.5-1.5-2 2-2.5-2.5 10.5-10.5' fill='%23ffffff' stroke='%23000000' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E") 4 4, pointer !important;
 }
 
+
+/* ============================================================
+   FOCUS MODE
+   The three layers of the focus overlay. Every value here comes
+   from a token above; nothing introduces a new colour literal.
+   ============================================================ */
+
+/* The canvas plane. background-size and -position are set from the live view
+   transform in JS, so panning and zooming move the grid without a repaint. */
+.focus-dots {
+  background-color: var(--bg);
+  background-image: radial-gradient(circle at 1px 1px, var(--separator-strong) 1px, transparent 0);
+}
+
+/* A hand-drawn line doubles back on itself. A second, slightly offset edge reads
+   as ink rather than as a CSS box — the Excalidraw tell, without a roughness lib. */
+.focus-note {
+  border-radius: var(--r-xs);
+  border: 1px solid var(--separator-strong);
+  box-shadow: var(--shadow-1), 1.5px 2px 0 -0.5px var(--separator);
+}
+.focus-note textarea::selection {
+  background: var(--fill-active);
+  color: var(--fg);
+}
+
+/* Volume. Track fill is painted inline as a gradient so it tracks the value. */
+.focus-range {
+  -webkit-appearance: none;
+  appearance: none;
+  border-radius: var(--r-pill);
+  outline: none;
+  cursor: pointer;
+}
+.focus-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--fg);
+  border: 2px solid var(--bg-elevated);
+  box-shadow: var(--shadow-1);
+}
+.focus-range::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--bg-elevated);
+  border-radius: 50%;
+  background: var(--fg);
+  box-shadow: var(--shadow-1);
+}
+.focus-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.focus-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+/* Playing indicator. Three drawn bars — not a unicode glyph. */
+.focus-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 10px;
+}
+.focus-eq i {
+  display: block;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--fg);
+  transform-origin: bottom;
+  animation: focus-eq-bar 900ms var(--ease-soft) infinite alternate;
+}
+.focus-eq i:nth-child(1) { height: 40%; animation-delay: 0ms; }
+.focus-eq i:nth-child(2) { height: 100%; animation-delay: 160ms; }
+.focus-eq i:nth-child(3) { height: 62%; animation-delay: 320ms; }
+
+@keyframes focus-eq-bar {
+  from { transform: scaleY(0.35); }
+  to   { transform: scaleY(1); }
+}
+
+/* The play control lifts in from the art. On touch there is no hover to wait for,
+   so it rests visible instead of being unreachable. */
+.focus-fab {
+  background: var(--fg);
+  box-shadow: var(--shadow-2);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-base) var(--ease-over);
+}
+.focus-tile:hover .focus-fab,
+.focus-tile:focus-visible .focus-fab {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (hover: none) {
+  .focus-fab { opacity: 1; transform: none; }
+}
+
+.focus-sheet {
+  animation: focus-sheet-rise var(--t-base) var(--ease-soft) both;
+}
+
+@keyframes focus-sheet-rise {
+  from { transform: translateY(14px); opacity: 0; }
+  to   { transform: none; opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-eq i,
+  .focus-sheet {
+    animation: none !important;
+  }
+  .focus-fab {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ============================================================
+   WORKFLOW SPINE — the dependency graph
+   ------------------------------------------------------------
+   A vertical spine with phases as segments and a gate at each
+   boundary. State is carried by fill, weight and opacity rather
+   than hue: the app is achromatic on purpose, and a locked node
+   should read as inert, not as a colour.
+
+   The current node inflates in place into the working face. Every
+   other node stays a dot. That is the whole idea — the graph
+   answers "where am I", the inflated node answers "what now".
+   ============================================================ */
+
+.wf {
+  --wf-rail: 15px;   /* centre-line of the spine, from .wf's left edge */
+  --wf-pad: 42px;    /* where content starts — the gap is --wf-pad - --wf-rail */
+  --wf-dot: 9px;
+  --wf-dot-lg: 13px;
+  --wf-bar: 14px;    /* width of a gate bar */
+  position: relative;
+  padding-left: var(--wf-pad);
+}
+
+/* Anything that belongs ON the spine sits inside the padding box, so it is
+   pulled back by (rail - pad) and then centred on itself. The three
+   spine-aligned elements below all follow that same form. */
+
+/* The spine itself, drawn once behind everything. */
+.wf::before {
+  content: '';
+  position: absolute;
+  left: var(--wf-rail);
+  top: 4px;
+  bottom: 4px;
+  width: 1.5px;
+  background: var(--separator-strong);
+  border-radius: 1px;
+}
+
+/* ---- phase ---- */
+.wf-phase { position: relative; padding-block: 4px; }
+.wf-phase + .wf-phase { margin-top: 2px; }
+
+.wf-phase-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 14px 0 10px;
+}
+.wf-phase-name {
+  font-family: var(--font-display);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+.wf-phase-count {
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.wf-phase[data-state='locked'] .wf-phase-name,
+.wf-phase[data-state='locked'] .wf-phase-count { color: var(--fg-tertiary); }
+.wf-phase[data-state='done'] .wf-phase-name { color: var(--fg-secondary); }
+
+/* ---- gate: the barrier between phases ---- */
+.wf-gate {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+}
+/* Two short bars across the spine. Closed = solid barrier;
+   open = they have retracted and only a hairline remains. */
+.wf-gate::before,
+.wf-gate::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--wf-rail) - var(--wf-pad) - var(--wf-bar) / 2);
+  width: var(--wf-bar);
+  height: 1.5px;
+  background: var(--fg-secondary);
+  transition: transform var(--t-base) var(--ease), opacity var(--t-base) var(--ease);
+}
+.wf-gate::before { top: 13px; }
+.wf-gate::after  { top: 19px; }
+
+.wf-gate[data-open='true']::before { transform: translateX(-7px); opacity: 0; }
+.wf-gate[data-open='true']::after  { transform: translateX(7px);  opacity: 0; }
+
+.wf-gate-label {
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+  color: var(--fg-tertiary);
+}
+.wf-gate[data-open='true'] .wf-gate-label { opacity: 0; }
+
+/* The refusal: pulse the gate that is blocking, so a rejected
+   click explains itself instead of doing nothing. */
+@keyframes wf-gate-refuse {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-3px); }
+  40% { transform: translateX(3px); }
+  60% { transform: translateX(-2px); }
+  80% { transform: translateX(2px); }
+}
+.wf-gate[data-refusing='true']::before,
+.wf-gate[data-refusing='true']::after {
+  animation: wf-gate-refuse 420ms var(--ease-soft);
+  background: var(--fg);
+}
+.wf-gate[data-refusing='true'] .wf-gate-label {
+  color: var(--fg);
+}
+
+/* ---- node ---- */
+.wf-node {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: var(--fg-secondary);
+  font: inherit;
+  transition: color var(--t-fast) var(--ease);
+}
+.wf-node-dot {
+  position: absolute;
+  left: calc(var(--wf-rail) - var(--wf-pad) - var(--wf-dot) / 2);
+  width: var(--wf-dot);
+  height: var(--wf-dot);
+  border-radius: 50%;
+  box-sizing: border-box;
+  transition: all var(--t-base) var(--ease);
+}
+.wf-node-label {
+  font-size: 0.875rem;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+}
+.wf-node-meta {
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+  padding-left: 12px;
+  white-space: nowrap;
+}
+
+/* done — filled, receded */
+.wf-node[data-state='done'] .wf-node-dot {
+  background: var(--fg-tertiary);
+  border: 1.5px solid var(--fg-tertiary);
+}
+.wf-node[data-state='done'] .wf-node-label {
+  color: var(--fg-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: var(--separator-strong);
+}
+
+/* available — hollow, live */
+.wf-node[data-state='available'] .wf-node-dot {
+  background: var(--bg);
+  border: 1.5px solid var(--fg-secondary);
+}
+.wf-node[data-state='available'] { color: var(--fg); cursor: pointer; }
+.wf-node[data-state='available']:hover .wf-node-dot { border-color: var(--fg); }
+
+/* locked — dashed hairline, inert */
+.wf-node[data-state='locked'] .wf-node-dot {
+  background: none;
+  border: 1.5px dashed var(--separator-strong);
+}
+.wf-node[data-state='locked'] .wf-node-label { color: var(--fg-tertiary); }
+.wf-node[data-state='locked'] { cursor: not-allowed; }
+
+/* ---- the working face: the current node, inflated ---- */
+/* ---- the action you are on ----
+   Not a card. On a page whose left column is the current action, a box around
+   it only draws a second boundary inside the one the column already makes —
+   and the card came with a "Now · <phase>" kicker doing work that being first
+   already does. The title leads at display size and the type carries the
+   hierarchy. */
+.wf-now {
+  margin-bottom: 34px;
+  animation: rise var(--t-slow) var(--ease) both;
+}
+.wf-now-title {
+  overflow-wrap: anywhere;
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  font-weight: 600;
+  line-height: 1.14;
+  letter-spacing: -0.028em;
+  color: var(--fg);
+  text-wrap: balance;
+  /* Wide. A heading is scanned in a couple of sweeps, not read line by line,
+     so the measure that governs prose does not govern this — and at 22ch a
+     three-word phrase was breaking into three lines in a column twice that
+     wide. `balance` still keeps the lines even once it wraps. */
+  max-width: 48ch;
+}
+.wf-now-body {
+  overflow-wrap: anywhere;
+  margin-top: 14px;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  color: var(--fg-secondary);
+  /* The top of the readable range rather than past it. This is the one real
+     paragraph on the page, and a line you have to hunt the start of is a
+     slower read however much room the column has. */
+  max-width: 75ch;
+}
+/* Three facts, not three pills. */
+.wf-now-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 14px;
+  font-size: 0.8125rem;
+  color: var(--fg-tertiary);
+}
+.wf-now-steps {
+  /* Fills the column. Capping this left a band of nothing between the
+     checklist and the support column that read as a hole in the page — and the
+     fix for a wide row is not a narrow container, it is a rule the eye can
+     track along from the title to its minutes. */
+  margin-top: 18px;
+  padding-left: 13px;
+  border-left: 1px solid var(--separator-strong);
+  display: grid;
+  gap: 1px;
+  list-style: none;
+}
+.wf-now-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+/* Read as a table at width: a hairline per row carries the eye across. */
+.wf-now-steps > li + li { border-top: 1px solid var(--separator); }
+.wf-now-step:hover:not(:disabled) { background: var(--fill-hover); color: var(--fg); }
+/* Out of sequence. The step is still fully readable — you are meant to see
+   what is coming, just not tick it before the one in front of it. */
+.wf-now-step:disabled { cursor: default; }
+.wf-now-step:disabled .wf-now-step-mark { opacity: 0.45; border-style: dashed; }
+.wf-now-step:disabled .wf-now-step-title { color: var(--fg-tertiary); }
+.wf-now-step-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--separator-strong);
+  border-radius: 5px;
+  color: var(--bg);
+}
+.wf-now-steps li[data-done='true'] .wf-now-step-mark {
+  background: var(--fg);
+  border-color: var(--fg);
+}
+.wf-now-step-title { flex: 1; min-width: 0; }
+.wf-now-steps li[data-done='true'] .wf-now-step-title {
+  color: var(--fg-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: var(--separator-strong);
+}
+.wf-now-step-min {
+  flex: none;
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+
+.wf-now-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 22px;
+}
+/* Everything that changes the action rather than advancing it, held back a
+   full step so the one primary control has the field to itself. */
+.wf-now-minor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+}
+.wf-now-minor .btn { color: var(--fg-tertiary); }
+.wf-now-minor .btn:hover { color: var(--fg); }
+.wf-now-del:hover { color: var(--danger); }
+
+@media (max-width: 640px) {
+  .wf-now-minor { margin-left: 0; width: 100%; }
+}
+
+/* ---- finished ---- */
+.wf-done {
+  padding: 28px 24px;
+  border: 1px dashed var(--separator-strong);
+  border-radius: var(--r-lg);
+  text-align: center;
+}
+
+@media (max-width: 560px) {
+  .wf { --wf-pad: 30px; }
+  .wf-node-meta { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf-gate::before, .wf-gate::after, .wf-node-dot { transition: none; }
+  .wf-gate[data-refusing='true']::before,
+  .wf-gate[data-refusing='true']::after { animation: none; }
+}
+
+/* ============================================================
+   ROADMAP CANVAS — the phase graph, drawn by hand
+   ------------------------------------------------------------
+   Excalidraw's grammar: an infinite dotted surface, sketched
+   outlines, a handwriting face on the canvas only, and every
+   control floating over the drawing on its own island. The
+   surrounding UI stays in SF — the same split Excalidraw makes
+   between its canvas and its toolbars.
+   ============================================================ */
+
+/* Keyed to the `.dark` class alone, like every other token in this file.
+   These used to carry an extra `prefers-color-scheme` variant, which meant a
+   dark-OS visitor on any page that does not set the class got a dark canvas
+   surface underneath light-mode text — near-black titles on near-black card
+   fill. The class is the system; the media query only ever disagreed with it. */
+:root {
+  --rc-node-fill: #ffffff;
+  --rc-surface: #fbfbfa;
+  /* A locked phase: present, inert, and still legibly a card. */
+  --rc-surface-raised: #f2f2f0;
+  --rc-minimap-mask: rgba(0, 0, 0, 0.06);
+}
+.dark {
+  --rc-node-fill: #23282c;
+  --rc-surface: #0f1113;
+  --rc-surface-raised: #16191c;
+  --rc-minimap-mask: rgba(0, 0, 0, 0.45);
+}
+
+.rc {
+  position: relative;
+  height: clamp(420px, 58vh, 660px);
+  border: 1px solid var(--separator);
+  border-radius: var(--r-lg);
+  background: var(--rc-surface);
+  overflow: hidden;
+}
+/* The workspace: canvas edge to edge, controls floating on top. */
+.rc-full {
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+}
+/* Beside the intake conversation: the height is the column's, and the frame
+   comes off because the column edge is already the boundary. */
+.rc-stretch {
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+.rc .react-flow__attribution { display: none; }
+.rc .react-flow__pane { cursor: grab; }
+.rc .react-flow__pane.dragging { cursor: grabbing; }
+.rc .react-flow__handle { opacity: 0; pointer-events: none; }
+.rc .react-flow__node { cursor: pointer; }
+
+/* ---- phase node ----
+   The outline went from a rough.js sketch to a real card. At six nodes with
+   wires you can rewire, a drawn box costs legibility for character — and the
+   character moved to the wires, where a hand-drawn line still says the plan was
+   sketched by a person. */
+.rc-node {
+  position: relative;
+  height: 100%;
+  padding: 13px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-lg);
+  background: var(--rc-node-fill);
+  color: var(--fg-secondary);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 10px 26px -20px rgba(0, 0, 0, 0.4);
+  transition:
+    transform var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-base) var(--ease),
+    background-color var(--t-base) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+
+.rc-node[data-state='done'] { color: var(--fg-tertiary); }
+.rc-node[data-state='active'] { color: var(--fg); }
+.rc-node[data-state='locked'] {
+  color: var(--fg-tertiary);
+  border-style: dashed;
+  /* Keeps its surface. A transparent locked card read as a title floating on
+     the dot grid with no card at all — the dashed edge alone is not enough
+     contrast against the canvas ground to describe a box. */
+  border-color: var(--fg-tertiary);
+  background: var(--rc-surface-raised);
+  box-shadow: none;
+}
+
+/* ---- the route ----
+   Set a time or an energy level and the canvas stops drawing the whole plan
+   and starts drawing the way through it: the phases holding work that suits
+   the state the person is actually in, and the wires between them.
+
+   It is drawn in elevation, not in colour or opacity. A card on the route is
+   raised — its own fill, its own shadow — and a card off it lies flat on the
+   sunken ground, whatever its state. That reading outranks state while the
+   constraint is on, because a roadmap is mostly locked and a locked card
+   already sits flat: leaving state in charge would make a lit phase three
+   stops ahead indistinguishable from a dark one beside it.
+
+   A raised locked card keeps its dashed edge and its padlock, so "further
+   along the route" and "not open yet" are said at the same time by different
+   means. No new hue enters: the system is achromatic and the route is a
+   question about attention, not about kind.
+
+   Opacity is deliberately not how this is done. A card faded to 40% is a
+   title at two and a half to one against its own background, and these cards
+   stay clickable, keyboard-reachable and readable while they are off the
+   route — "not for right now" is not "not for reading". */
+/* `--shadow-2` rather than the card's own resting shadow. In light mode the
+   fill of a raised card and the fill of a sunken one are two per cent apart,
+   so the elevation has to be carried by the shadow or the route is invisible
+   on white. This is the system's "lifted off the plane" value, which is
+   exactly the relationship being drawn. */
+.rc-node[data-route='on'] {
+  background: var(--rc-node-fill);
+  box-shadow: var(--shadow-2);
+}
+
+.rc-node[data-route='off'] {
+  background: var(--rc-surface-raised);
+  box-shadow: none;
+}
+/* Locked keeps its own dashed `--fg-tertiary` edge. A hairline dashed border
+   at `--separator` does not describe a box against the dot grid, which is the
+   whole reason the locked card has the stronger one. */
+.rc-node[data-route='off']:not([data-state='locked']) {
+  border-color: var(--separator);
+}
+/* `done` and `locked` already sit at a receded foreground; only a live phase
+   that is simply not for right now has anywhere left to step back to. */
+.rc-node[data-route='off'][data-state='active'] .rc-node-title {
+  color: var(--fg-secondary);
+}
+.rc-node[data-route='off'][data-state='active'] .rc-bar-fill {
+  background: var(--fg-tertiary);
+}
+
+/* The answer, in words, on the card that holds it. */
+.rc-node-fit {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-pill);
+  color: var(--fg);
+  font-size: 0.6875rem;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.006em;
+  white-space: nowrap;
+  /* The one authored moment on this surface: the stops light in order from the
+     start of the route, so changing the constraint reads as a path being
+     traced rather than as the whole canvas blinking at once. */
+  animation: rc-fit-in var(--t-base) var(--ease-over) both;
+  animation-delay: calc(var(--rc-stop, 0) * 60ms);
+}
+@keyframes rc-fit-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The phase holding the promoted task is the one thing on the sheet that has
+   to be findable at a glance, so it carries the only doubled edge.
+
+   It never recedes with the route, even when nothing in it fits: the route
+   answers "where could I go", and this card answers "where am I". When those
+   two disagree — a tight constraint whose only matches are behind gates — the
+   constraint island says "None ready" rather than letting the drawing quietly
+   grey out the card it has just labelled Now. */
+.rc-node[data-current='true'] {
+  border-color: var(--fg);
+  background: var(--rc-node-fill);
+  box-shadow:
+    0 0 0 1px var(--fg),
+    0 2px 4px rgba(0, 0, 0, 0.05),
+    0 16px 34px -22px rgba(0, 0, 0, 0.5);
+}
+.rc-node[data-current='true'][data-route='off'] .rc-node-title { color: var(--fg); }
+.rc-node[data-current='true'][data-route='off'] .rc-bar-fill { background: var(--fg); }
+
+.rc-node:hover {
+  transform: translateY(-2px);
+  border-color: var(--fg-tertiary);
+}
+.rc-node[data-state='locked']:hover { transform: none; }
+
+.rc-node[data-selected='true'] {
+  color: var(--fg);
+  border-color: var(--fg);
+  box-shadow:
+    0 0 0 3px var(--fill-active),
+    0 2px 4px rgba(0, 0, 0, 0.05),
+    0 18px 38px -22px rgba(0, 0, 0, 0.5);
+}
+.rc .react-flow__node:focus-visible .rc-node {
+  outline: 2px solid var(--fg);
+  outline-offset: 3px;
+}
+
+.rc-node-icon {
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  color: var(--fg-tertiary);
+}
+/* Rides the current-task line rather than sitting above the title, so it
+   labels the sentence it belongs to instead of decorating the heading. */
+.rc-node-flag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  vertical-align: 1px;
+  border-radius: var(--r-pill);
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 0.625rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.rc-node-title {
+  margin-top: 2px;
+  transition: color var(--t-base) var(--ease);
+  font-family: var(--font-display);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.28;
+  color: var(--fg);
+  margin-bottom: 8px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.rc-node[data-state='locked'] .rc-node-title { color: var(--fg-tertiary); }
+.rc-node[data-state='done'] .rc-node-title { color: var(--fg-secondary); }
+.rc-node-now {
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  color: var(--fg-secondary);
+  margin-bottom: 8px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.rc-node-foot {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: auto;
+}
+.rc-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--fill-active);
+  overflow: hidden;
+}
+.rc-bar-fill {
+  height: 100%;
+  background: var(--fg-secondary);
+  border-radius: 3px;
+  transition: width var(--t-slow) var(--ease);
+}
+.rc-node[data-state='active'] .rc-bar-fill { background: var(--fg); }
+.rc-node-count {
+  margin-right: auto;
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+/* Words, not a measurement, so it leaves the numeric face. */
+.rc-node-count-empty { font-family: inherit; }
+
+/* ---- task nodes: the sub-graph under a phase ----
+   Smaller, quieter and squarer than a phase card. The sub-graph has to read as
+   subordinate to the phase it hangs from, or expanding one action costs the
+   drawing its top level. */
+.rc-task-node {
+  position: relative;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-md);
+  background: var(--rc-node-fill);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition:
+    border-color var(--t-fast) var(--ease),
+    background-color var(--t-base) var(--ease),
+    box-shadow var(--t-base) var(--ease),
+    transform var(--t-fast) var(--ease);
+}
+.rc-task-node[data-kind='step'] {
+  background: var(--rc-surface-raised);
+  border-style: dashed;
+}
+.rc-task-node[data-state='locked'] { opacity: 0.72; }
+/* The same elevation reading as the phase card, one level down. A step is
+   tested on its own estimate and its own energy, so a single fifteen-minute
+   step inside an hour-long task stays lit while its siblings recede — which is
+   the level at which the constraint is actually useful.
+
+   `--shadow-1` rather than the phases' `--shadow-2`: the sub-graph has to stay
+   subordinate to the roadmap it hangs from, and lifting a 52px step node as
+   far as a phase card would flatten the two levels into one. The lift also has
+   to be stated here rather than left to the base rule, because a step's
+   resting fill is already the sunken one. */
+.rc-task-node[data-route='on'] {
+  background: var(--rc-node-fill);
+  box-shadow: var(--shadow-1);
+}
+.rc-task-node[data-route='off'] {
+  background: var(--rc-surface-raised);
+  border-color: var(--separator);
+  box-shadow: none;
+}
+.rc-task-node[data-route='off'] .rc-task-node-title { color: var(--fg-secondary); }
+.rc-task-node[data-state='current'] {
+  /* Where you are, not where you could go — so it never recedes with the
+     route, exactly as the phase card holding it does not. */
+  background: var(--rc-node-fill);
+  border-style: solid;
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg), 0 8px 20px -14px rgba(0, 0, 0, 0.5);
+}
+.rc-task-node:hover { transform: translateY(-1px); border-color: var(--fg-tertiary); }
+.rc-task-node[data-selected='true'] { border-color: var(--fg); }
+
+.rc-task-node-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--separator-strong);
+  border-radius: 5px;
+  color: var(--bg);
+}
+.rc-task-node[data-state='done'] .rc-task-node-mark {
+  background: var(--fg);
+  border-color: var(--fg);
+}
+.rc-task-node[data-state='locked'] .rc-task-node-mark {
+  border-style: dashed;
+  color: var(--fg-tertiary);
+}
+
+.rc-task-node-body { min-width: 0; flex: 1; display: block; }
+.rc-task-node-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--fg);
+}
+.rc-task-node[data-kind='step'] .rc-task-node-title {
+  -webkit-line-clamp: 1;
+  color: var(--fg-secondary);
+}
+.rc-task-node[data-state='done'] .rc-task-node-title {
+  color: var(--fg-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: var(--separator-strong);
+}
+.rc-task-node-meta {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--font-num);
+  font-size: 0.625rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+.rc-task-node-flag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 0.5625rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ---- unfolding ----
+   Every task arrives from the generator already broken into micro-steps, so
+   the canvas can no longer draw depth on the strength of having any: a
+   six-phase plan is a hundred nodes. Depth is asked for one card at a time,
+   and this is what asks.
+
+   It sits on the bottom edge, half over it, pointing into the space the
+   children will occupy — the control and its result in the same place. It is
+   not a hover affordance: it is now the only way to see inside a phase, and a
+   control that appears only under a pointer does not exist on a touchscreen. */
+.rc-unfold {
+  position: absolute;
+  left: 50%;
+  bottom: -11px;
+  translate: -50% 0;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-pill);
+  background: var(--bg-elevated);
+  color: var(--fg-tertiary);
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  transition:
+    color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease),
+    background var(--t-fast) var(--ease);
+}
+.rc-unfold:hover {
+  color: var(--fg);
+  border-color: var(--fg-tertiary);
+  background: var(--fill-hover);
+}
+.rc-unfold svg {
+  transition: rotate var(--t-base) var(--ease);
+}
+/* Pointing back at the card it came out of, once the children are out. */
+.rc-unfold[data-open='true'] {
+  color: var(--fg);
+}
+.rc-unfold[data-open='true'] svg {
+  rotate: 180deg;
+}
+/* A step node is shorter and has no children, so only the task above it
+   carries one — and it sits a touch higher to clear the smaller card. */
+.rc-task-node .rc-unfold {
+  width: 19px;
+  height: 19px;
+  bottom: -9.5px;
+}
+
+/* ---- the fork ----
+   A task's micro-steps are not a list, they are the ways through it, and they
+   cost different amounts of time and different amounts of a person. With no
+   constraint set none of them is the way, so they stack straight under their
+   task and the descent reads as one line.
+
+   State a time or an energy level and the same three become a decision. The
+   ones that suit you stay on that line; the ones that do not step off it to
+   the left, far enough that the wire to them visibly leaves the descent. That
+   distance is the whole point: the route treatment already says which are lit,
+   and position says which are *on the way*, which is a different sentence.
+
+   The travel between the two arrangements is interpolated in
+   `lib/canvasMotion.ts` rather than transitioned here, because the wires have
+   to arrive with the cards. */
+.rc-task-node[data-folded='true'] {
+  border-style: dashed;
+}
+.rc-task-node[data-folded='true'] .rc-task-node-cost {
+  text-decoration: line-through;
+}
+
+/* What a step costs, in the numeric face because the minutes are figures being
+   compared against the two steps directly above and below. */
+.rc-task-node-cost {
+  display: block;
+  margin-top: 1px;
+  font-family: var(--font-num);
+  font-size: 0.625rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: var(--fg-tertiary);
+}
+.rc-task-node[data-route='on'] .rc-task-node-cost { color: var(--fg-secondary); }
+
+/* Containment, not sequence: a plain hairline, no pencil and no arrowhead, so
+   the sub-graph never competes with the roadmap it hangs from. */
+.rc-detail-wire {
+  fill: none;
+  stroke: var(--separator-strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  transition: opacity var(--t-base) var(--ease);
+}
+/* The branch not taken. Still drawn — the step is still there and still yours
+   to pick — but no longer part of the descent the constraint drew. */
+.rc-detail-wire[data-route='off'] { opacity: 0.32; }
+.rc-detail-wire[data-route='on'] {
+  stroke: var(--fg-tertiary);
+  stroke-dasharray: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rc-task-node { transition: none; }
+  .rc-task-node:hover { transform: none; }
+  .rc-unfold, .rc-unfold svg, .rc-detail-wire { transition: none; }
+  /* The route still arrives — it just arrives all at once, with no travel. */
+  .rc-node-fit {
+    animation: none;
+    animation-delay: 0ms;
+  }
+  .rc-node,
+  .rc-node-title,
+  .rc-gate[data-route='off'] .rc-wire,
+  .rc-gate-label[data-route='off'] {
+    transition: none;
+  }
+}
+
+/* ---- ports ----
+   The handles used to be invisible, because nothing could be connected. They
+   are the whole editing affordance now: a ring on the edge of the card that
+   fills when you are close enough to pull a wire out of it. */
+.rc .react-flow__handle {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--separator-strong);
+  border-radius: 999px;
+  background: var(--rc-node-fill);
+  opacity: 0;
+  transition:
+    opacity var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease-over),
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.rc .react-flow__handle.connectable {
+  opacity: 1;
+  pointer-events: all;
+}
+.rc .react-flow__handle-left { left: -5px; }
+.rc .react-flow__handle-right { right: -5px; }
+/* An anchor for the sub-graph, not an affordance: nothing connects here by
+   hand, so it stays invisible and untargetable. */
+.rc .rc-port-anchor { opacity: 0 !important; pointer-events: none; }
+
+.rc-node:hover .react-flow__handle.connectable,
+.rc-node[data-selected='true'] .react-flow__handle.connectable {
+  border-color: var(--fg-tertiary);
+  transform: scale(1.25);
+}
+.rc .react-flow__handle.connectable:hover {
+  background: var(--fg);
+  border-color: var(--fg);
+  transform: scale(1.5);
+  cursor: crosshair;
+}
+
+/* Mid-drag React Flow marks every port that could receive the wire. */
+.rc .react-flow__handle.connectingfrom,
+.rc .react-flow__handle.connectingto {
+  background: var(--fg);
+  border-color: var(--fg);
+  transform: scale(1.5);
+}
+.rc .react-flow__handle.valid {
+  background: var(--fg);
+  border-color: var(--fg);
+}
+
+/* ---- gate connectors, drawn by hand ----
+   Colour is the one thing the drawing cannot say with shape alone: a wire's
+   dash already means "gate closed", so whether a link is the agent's spine or
+   one you drew has nowhere else to live. Core links are blue and carry a lock;
+   links you added are amber and carry a cut. */
+/* The wire colour is set through React Flow's own custom properties rather
+   than by out-specifying its stylesheet.
+   base.css paints edges from `var(--xy-edge-stroke, …)` and has a *second*
+   rule for `.react-flow__edge.selected` that hard-codes a grey — at equal
+   specificity to anything reasonable we can write, so which one won came down
+   to bundle order, and a selected wire dropped back to grey. Setting the
+   variables on the group makes the library's own rules resolve to our colours
+   in every state, so there is nothing left to out-specify. */
+.rc-gate {
+  --xy-edge-stroke: var(--chain-core);
+  --xy-edge-stroke-selected: var(--chain-core);
+}
+.rc-gate[data-kind='added'] {
+  --xy-edge-stroke: var(--chain-added);
+  --xy-edge-stroke-selected: var(--chain-added);
+}
+.rc-wire {
+  fill: none;
+  stroke: var(--xy-edge-stroke);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke var(--t-fast) var(--ease), stroke-width var(--t-fast) var(--ease);
+}
+.rc-wire-arrow { pointer-events: none; }
+
+/* A closed gate is the quieter state — it is waiting, not active — so it holds
+   its hue at reduced strength rather than switching to grey and losing the
+   distinction exactly where the "n to go" badge needs it. */
+.rc-gate[data-open='false'] .rc-wire { opacity: 0.62; }
+
+/* A link between two stops on the route is part of the route; a link that
+   leaves it drops to a trace, because the drawing has to stay legible as a
+   graph — a wire that vanished would break the shape the canvas exists to
+   show. A stroke is not text, so this one can honestly use opacity.
+   Placed after the closed-gate rule so a wire that is both closed and off the
+   route takes the quieter of the two. */
+.rc-gate[data-route='off'] .rc-wire {
+  opacity: 0.3;
+  transition: opacity var(--t-base) var(--ease);
+}
+/* The label carries the route itself: EdgeLabelRenderer portals it out of the
+   edge's own <g>, so it is nobody's descendant here. */
+.rc-gate-label[data-route='off'] {
+  opacity: 0.42;
+  transition: opacity var(--t-base) var(--ease);
+}
+
+/* Hover and selection outrank the route: an off-route wire is still something
+   you can point at, cut, or trace with your eye, and it has to answer. */
+.rc-gate[data-armed='true'] .rc-wire { opacity: 1; stroke-width: 2; }
+.rc-gate-label[data-armed='true'] { opacity: 1; }
+.rc-wire-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-linecap: round;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.rc-gate-label {
+  position: absolute;
+  pointer-events: all;
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+}
+.rc-wire-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  background: var(--rc-surface);
+  border: 1px solid currentColor;
+  color: var(--chain-core);
+  white-space: nowrap;
+}
+.rc-gate[data-kind='added'] .rc-wire-badge { color: var(--chain-added); }
+
+/* The generated spine says why it has no cut, in the same place the cut would
+   have been. */
+.rc-gate-lock {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--chain-core);
+  background: var(--bg-elevated);
+  color: var(--chain-core);
+  cursor: not-allowed;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+.rc-gate-cut {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 1px solid var(--chain-added);
+  background: var(--bg-elevated);
+  color: var(--chain-added);
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease),
+    transform var(--t-fast) var(--ease-over);
+}
+.rc-gate-cut:hover {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--bg);
+  transform: scale(1.1);
+}
+
+/* The wire that follows the pointer. Dark and solid, because it is the one
+   thing on the canvas that is happening right now. */
+.rc-connecting path {
+  fill: none;
+  stroke: var(--fg);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.rc-connecting circle { fill: var(--fg); }
+/* React Flow reports the target as invalid — a cycle, or the node it started
+   from. The wire says so rather than letting the drop fail silently. */
+.rc-connecting[data-status='invalid'] path,
+.rc-connecting[data-status='invalid'] circle {
+  stroke: var(--danger);
+  fill: var(--danger);
+  stroke-dasharray: 5 5;
+}
+
+/* ---- floating islands ---- */
+.rc-tools {
+  display: flex;
+  gap: 2px;
+  padding: 5px;
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.06), 0 8px 22px -14px rgba(0, 0, 0, 0.3);
+}
+.rc-tool {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.rc-tool:hover { background: var(--fill-hover); color: var(--fg); }
+
+/* The canvas title sits on the drawing, the way a sheet is captioned. */
+.rc-caption {
+  padding: 9px 14px;
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05), 0 10px 28px -18px rgba(0, 0, 0, 0.35);
+  max-width: 46ch;
+}
+.rc-caption-title {
+  font-family: var(--font-display);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  color: var(--fg);
+}
+.rc-caption-sub {
+  font-family: var(--font-num);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+  margin-top: 2px;
+}
+
+/* ---- the constraint island ----
+   Time and energy, floated on the drawing as one capsule. It belongs to the
+   same family as the dock, the caption and the zoom cluster: elevated ground,
+   hairline edge, pill radius — so the canvas reads as one surface with a few
+   islands on it rather than a canvas with a toolbar bolted underneath. */
+.qf {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 6px;
+  border-radius: var(--r-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  box-shadow:
+    0 2px 5px rgba(0, 0, 0, 0.06),
+    0 10px 28px -18px rgba(0, 0, 0, 0.35);
+}
+
+.qf-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 6px;
+}
+
+/* The icon replaces a "Time" / "Energy" label. At this size the words were
+   two thirds of the island's width and said less than the glyph does. */
+.qf-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+  color: var(--fg-tertiary);
+}
+
+.qf-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--r-pill);
+  background: var(--fill-active);
+  border: 1px solid var(--separator);
+}
+
+.qf-opt {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg-secondary);
+  border-radius: var(--r-pill);
+  padding: 0.25rem 0.5625rem;
+  font-size: 0.75rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.006em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.qf-opt:hover { color: var(--fg); }
+
+/* The selection is the raised one, the way a platform segmented control puts
+   the active segment above the recessed track. */
+.qf-opt[aria-pressed='true'] {
+  background: var(--bg-elevated);
+  color: var(--fg);
+  box-shadow: var(--shadow-1);
+}
+
+.qf-sep {
+  width: 1px;
+  align-self: stretch;
+  margin-block: 3px;
+  background: var(--separator);
+}
+
+.qf-reset {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--fg-tertiary);
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.qf-reset:hover { background: var(--fill-hover); color: var(--fg); }
+
+/* ---- what the constraint found ----
+   The island used to set the engine and then say nothing, which left the
+   canvas to be counted by eye. This is the same sentence the lit cards are
+   already telling — each says "3 fit", this is their sum — so the two halves
+   of the answer teach each other rather than needing a legend. */
+.qf-read {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 4px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.006em;
+  white-space: nowrap;
+  color: var(--fg-secondary);
+}
+.qf-read[data-empty='true'] { color: var(--fg); }
+.qf-read-line { display: inline-block; }
+
+/* The way out, in the place the wall is. A constraint with nothing behind it
+   is a dead end unless the loosening is one click away and named. */
+.qf-relief {
+  appearance: none;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--fg);
+  font-size: 0.6875rem;
+  font-weight: 560;
+  letter-spacing: -0.004em;
+  cursor: pointer;
+  transition:
+    background var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+.qf-relief:hover {
+  background: var(--fill-hover);
+  border-color: var(--fg-tertiary);
+}
+
+/* On a phone the island would be wider than the screen, so the two groups
+   stack and the capsule becomes a rounded rectangle. */
+@media (max-width: 640px) {
+  .qf {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    border-radius: var(--r-lg);
+    max-width: calc(100vw - 28px);
+  }
+  .qf-sep { display: none; }
+  /* Sized to its own text rather than forced onto a line of its own: a short
+     answer tucks in beside the energy control and the island stays two rows
+     tall, while a long one ("Nothing fits · Try any length") pushes itself
+     down and earns the third row it takes. */
+  .qf-read {
+    justify-content: center;
+    padding: 1px 0 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qf-opt, .qf-reset, .qf-relief { transition: none; }
+}
+
+.rc-minimap {
+  border-radius: var(--r-md);
+  border: 1px solid var(--separator);
+  background: var(--bg-elevated);
+  overflow: hidden;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.06);
+}
+
+/* ---- context menu ---- */
+.rc-menu-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  background: none;
+  border: 0;
+  cursor: default;
+}
+.rc-menu {
+  position: absolute;
+  z-index: 15;
+  min-width: 168px;
+  padding: 5px;
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08), 0 18px 40px -20px rgba(0, 0, 0, 0.5);
+  animation: rc-menu-in 130ms var(--ease) both;
+}
+@keyframes rc-menu-in {
+  from { opacity: 0; transform: scale(0.96) translateY(-3px); }
+  to { opacity: 1; transform: none; }
+}
+.rc-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--fg-secondary);
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.rc-menu-item:hover { background: var(--fill-hover); color: var(--fg); }
+.rc-menu-danger { color: var(--danger); }
+.rc-menu-danger:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.rc-menu-sep {
+  display: block;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--separator);
+}
+
+/* A failed save or a refused connection, said once and then gone. */
+.rc-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 76px;
+  z-index: 20;
+  transform: translateX(-50%);
+  max-width: min(38ch, calc(100% - 32px));
+  padding: 9px 14px;
+  border-radius: var(--r-md);
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  box-shadow: 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+  animation: rc-notice-in 240ms var(--ease-soft) both;
+}
+@keyframes rc-notice-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(8px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+/* ============================================================
+   PHASE INSPECTOR — the panel a selected node opens
+   ------------------------------------------------------------
+   Floats over the right of the drawing, inset from the window
+   the same way the dock is inset from the left. Not a column:
+   the canvas runs underneath it, and the viewport slides the
+   selected node clear rather than the layout reflowing.
+   ============================================================ */
+
+/* The sheet and the ground behind it. */
+.rc-sheet-layer {
+  position: absolute;
+  inset: 0;
+  /* Above the dock, which is fixed at z-30. On desktop the two never met —
+     dock left, sheet right — but the sheet spans the full width on a phone,
+     and the dock was painting straight through it. The sheet is modal, so the
+     dock belongs behind the scrim with everything else. */
+  z-index: 35;
+}
+
+/* Blurred rather than merely dimmed: the roadmap stays readable as context —
+   you can still see the shape of the plan you are editing inside — without
+   competing with the sheet for attention. */
+.rc-sheet-scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: var(--scrim);
+  backdrop-filter: blur(14px) saturate(120%);
+  -webkit-backdrop-filter: blur(14px) saturate(120%);
+  cursor: default;
+  animation: rc-scrim-in 260ms var(--ease-soft) both;
+}
+@keyframes rc-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.rc-inspect {
+  position: absolute;
+  top: 50%;
+  right: var(--dock-inset);
+  transform: translateY(-50%);
+  /* Half the screen, floored so it never gets narrower than the conversation
+     needs and capped so it does not sprawl on a wide display. */
+  width: clamp(420px, 58vw, 1040px);
+  height: min(88dvh, 940px);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-xl);
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.06),
+    0 40px 90px -40px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+  animation: rc-inspect-in 300ms var(--ease-soft) both;
+}
+@keyframes rc-inspect-in {
+  from { opacity: 0; transform: translateY(-50%) translateX(24px) scale(0.99); }
+  to { opacity: 1; transform: translateY(-50%); }
+}
+
+.rc-inspect-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 22px 18px 14px 26px;
+}
+.rc-inspect-headings { min-width: 0; flex: 1; }
+.rc-inspect-title {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.24;
+  color: var(--fg);
+}
+.rc-inspect-rename-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--fg-tertiary);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.rc-inspect:hover .rc-inspect-rename-btn,
+.rc-inspect-rename-btn:focus-visible { opacity: 1; }
+/* A control revealed by hover does not exist on a touch screen. */
+@media (hover: none) {
+  .rc-inspect-rename-btn { opacity: 1; }
+}
+.rc-inspect-rename-btn:hover { background: var(--fill-hover); color: var(--fg); }
+
+.rc-inspect-rename {
+  width: 100%;
+  padding: 2px 7px;
+  margin-left: -8px;
+  border: 1px solid var(--fg);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.24;
+  color: var(--fg);
+  outline: none;
+}
+
+.rc-inspect-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--fg-tertiary);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.rc-inspect-x:hover { background: var(--fill-hover); color: var(--fg); }
+
+.rc-inspect-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 26px 16px;
+}
+.rc-inspect-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--separator-strong);
+  font-size: 0.6875rem;
+  font-weight: 550;
+  color: var(--fg-secondary);
+}
+.rc-inspect-chip[data-state='active'] {
+  background: var(--fg);
+  border-color: var(--fg);
+  color: var(--bg);
+}
+.rc-inspect-chip[data-state='locked'] { border-style: dashed; color: var(--fg-tertiary); }
+.rc-inspect-meter {
+  flex: 1;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--fill-active);
+  overflow: hidden;
+}
+.rc-inspect-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--fg);
+  transition: width var(--t-slow) var(--ease);
+}
+.rc-inspect-count {
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+
+/* The two columns. Actions left, the agent right, each scrolling on its own
+   so neither pushes the other out of reach. */
+.rc-inspect-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr);
+  border-top: 1px solid var(--separator);
+}
+
+.rc-inspect-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 24px 20px 26px;
+}
+.rc-inspect-lede {
+  font-size: 0.875rem;
+  max-width: 68ch;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+  margin-bottom: 14px;
+}
+.rc-inspect-locked {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--fg-secondary);
+}
+.rc-inspect-locked strong { color: var(--fg); font-weight: 600; }
+
+/* The wires in words. An SVG curve tells a screen reader nothing. */
+.rc-inspect-wires {
+  display: grid;
+  gap: 7px;
+  margin-bottom: 16px;
+  font-size: 0.75rem;
+}
+.rc-inspect-wires > div { display: flex; gap: 8px; }
+.rc-inspect-wires dt {
+  flex: none;
+  width: 68px;
+  color: var(--fg-tertiary);
+}
+.rc-inspect-wires dd { color: var(--fg-secondary); line-height: 1.45; }
+/* Each linked phase carries the same colour its wire has on the canvas. */
+.rc-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  white-space: nowrap;
+}
+.rc-link-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--chain-core);
+  transform: translateY(-1px);
+}
+.rc-link[data-kind='added'] .rc-link-dot { background: var(--chain-added); }
+
+.rc-inspect-label {
+  font-size: 0.75rem;
+  color: var(--fg-tertiary);
+  margin-bottom: 8px;
+}
+.rc-inspect-empty {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--fg-tertiary);
+}
+
+.rc-inspect-tasks { display: grid; gap: 2px; }
+.rc-task {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  border-radius: var(--r-sm);
+  transition: background var(--t-fast) var(--ease);
+}
+.rc-task:hover { background: var(--fill-hover); }
+.rc-task-hit {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.rc-task-hit:disabled { cursor: not-allowed; }
+.rc-task-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1.5px solid var(--separator-strong);
+  border-radius: 5px;
+  color: var(--bg);
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.rc-task[data-state='done'] .rc-task-check {
+  background: var(--fg);
+  border-color: var(--fg);
+}
+.rc-task[data-state='locked'] .rc-task-check { border-style: dashed; }
+.rc-task-body { min-width: 0; display: block; }
+.rc-task-title {
+  display: block;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--fg);
+}
+.rc-task[data-state='done'] .rc-task-title {
+  color: var(--fg-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: var(--separator-strong);
+}
+.rc-task[data-state='locked'] .rc-task-title { color: var(--fg-secondary); }
+.rc-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+.rc-task-now {
+  padding: 1px 6px;
+  font-family: var(--font-text);
+  border-radius: var(--r-pill);
+  background: var(--fg);
+  color: var(--bg);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.rc-task-edit {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin: 8px 4px 0 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--fg-tertiary);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.rc-task:hover .rc-task-edit,
+.rc-task-edit:focus-visible { opacity: 1; }
+@media (hover: none) {
+  .rc-task-edit { opacity: 1; }
+}
+.rc-task-edit:hover { background: var(--fill-active); color: var(--fg); }
+
+/* ---- steps under an action ---- */
+.rc-steps {
+  /* Its own line in the wrapping row, or it lays out beside the action it
+     describes and pushes the title into a column an inch wide. */
+  flex-basis: 100%;
+  width: 100%;
+  display: grid;
+  gap: 1px;
+  margin: 0 0 8px 26px;
+  padding-left: 12px;
+  /* One hairline standing in for the tree the canvas draws with wires. */
+  border-left: 1px solid var(--separator-strong);
+}
+.rc-step { border-radius: var(--r-sm); }
+.rc-step:hover { background: var(--fill-hover); }
+.rc-step-hit {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.rc-step-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.78125rem;
+  line-height: 1.4;
+  color: var(--fg-secondary);
+}
+.rc-step[data-done='true'] .rc-step-title {
+  color: var(--fg-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: var(--separator-strong);
+}
+.rc-step[data-done='true'] .rc-task-check {
+  background: var(--fg);
+  border-color: var(--fg);
+}
+.rc-step-min {
+  flex: none;
+  font-family: var(--font-num);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+
+/* The affordance that starts a conversation about one action. */
+.rc-task-detail {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--fg-tertiary);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.rc-task:hover .rc-task-detail,
+.rc-task-detail:focus-visible,
+.rc-task-detail[data-on='true'] { opacity: 1; }
+.rc-task-detail:hover { background: var(--fill-active); color: var(--fg); }
+.rc-task-detail[data-on='true'] {
+  background: var(--chain-core);
+  color: var(--bg);
+}
+@media (hover: none) {
+  .rc-task-detail { opacity: 1; }
+}
+
+/* A placeholder shaped like the content it precedes. Breathes rather than
+   sweeps: a travelling highlight draws the eye to the wait itself, which is
+   the one thing here nobody wants to look at. */
+.skeleton {
+  background: var(--fill);
+  border-radius: var(--r-sm);
+  animation: skeleton-breathe 1.6s var(--ease-soft) infinite;
+}
+.skeleton-line {
+  display: inline-block;
+  height: 0.625rem;
+  border-radius: 999px;
+}
+@keyframes skeleton-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { animation: none; }
+}
+
+/* ============================================================
+   FOCUS PILL — a session running somewhere else
+   ------------------------------------------------------------
+   Closing the focus window stopped ending the timer, so the app
+   owes you a standing answer to "is something still counting".
+   ============================================================ */
+
+/* Draggable: any fixed corner is the wrong corner for somebody, and this one
+   lands squarely on the support column's composer. Inline left/top from the
+   drag hook override the corner once it has been moved. */
+.fp {
+  position: fixed;
+  /* Bottom-left by default, because bottom-right is where the support column's
+     composer is. This is only the starting corner — it can be dragged anywhere
+     and remembers where it was left. */
+  left: var(--dock-inset);
+  bottom: var(--dock-inset);
+  touch-action: none;
+  /* Above the dock, below the phase sheet — a modal sheet should cover this
+     the way it covers everything else. */
+  z-index: 32;
+  display: flex;
+  align-items: stretch;
+  max-width: min(320px, calc(100vw - 32px));
+  border-radius: var(--r-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.08),
+    0 18px 40px -22px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  animation: fp-in 320ms var(--ease-soft) both;
+  transition: box-shadow var(--t-fast) var(--ease);
+}
+/* Lifted while held, and the animation is suppressed — a card that replays its
+   entrance every time you pick it up feels broken rather than lively. */
+.fp[data-dragging='true'] {
+  animation: none;
+  cursor: grabbing;
+  /* Without this, dragging across the title selects it and the pointer drags a
+     text selection instead of the card. */
+  user-select: none;
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.12),
+    0 30px 60px -24px rgba(0, 0, 0, 0.62);
+}
+
+.fp-grip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  padding-left: 2px;
+  border-right: 1px solid var(--separator);
+  color: var(--fg-tertiary);
+  cursor: grab;
+  transition: color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.fp-grip:hover { color: var(--fg-secondary); background: var(--fill); }
+.fp-grip:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: -2px;
+  color: var(--fg);
+}
+@keyframes fp-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.fp-body {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 1px;
+  padding: 9px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.fp-body:hover { background: var(--fill-hover); }
+
+.fp-title {
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--fg-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fp-clock {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9375rem;
+  line-height: 1.25;
+  color: var(--fg);
+}
+/* Paused and overtime are the two states the number alone cannot say. */
+.fp[data-running='false'] .fp-clock { color: var(--fg-tertiary); }
+.fp-paused, .fp-over {
+  font-family: var(--font-text);
+  font-size: 0.75rem;
+  color: var(--fg-tertiary);
+}
+.fp[data-over='true'] .fp-clock { color: var(--fg-secondary); }
+
+.fp-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.375rem;
+  border: 0;
+  border-left: 1px solid var(--separator);
+  background: none;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.fp-toggle:hover { background: var(--fill-hover); color: var(--fg); }
+
+/* On a phone it sits above the constraint island rather than on top of it. */
+@media (max-width: 640px) {
+  .fp { left: var(--dock-inset); right: var(--dock-inset); bottom: 70px; max-width: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp { animation: none; }
+}
+
+/* ============================================================
+   BOOTING — the wait, typed
+   ------------------------------------------------------------
+   The product's own name, typed at a human rate with a caret
+   after it. No spinner: a caret already means "working", and it
+   is the motion that belongs to a product about deciding what
+   to write next.
+   ============================================================ */
+
+.boot {
+  min-height: 100dvh;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 10px;
+  padding-inline: max(var(--gutter, 24px), 8vw);
+}
+
+.boot-word {
+  display: flex;
+  align-items: baseline;
+  font-family: var(--font-display);
+  /* Large, but nowhere near the display ceiling — this is a held breath, not
+     a headline. */
+  font-size: clamp(2rem, 6vw, 3.25rem);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+  color: var(--fg);
+}
+
+/* A caret, not a block cursor: the app writes in a proportional face, and a
+   filled block belongs to a terminal this product is not pretending to be. */
+.boot-caret {
+  display: inline-block;
+  width: 2px;
+  height: 0.92em;
+  margin-left: 0.08em;
+  border-radius: 1px;
+  background: var(--fg);
+  transform: translateY(0.04em);
+}
+.boot-caret[data-blink='true'] {
+  animation: boot-blink 1.05s steps(1, end) infinite;
+}
+.boot-caret[data-hidden='true'] { display: none; }
+@keyframes boot-blink {
+  0%, 55% { opacity: 1; }
+  56%, 100% { opacity: 0; }
+}
+
+/* Held back for a moment. A wait that resolves quickly should say nothing at
+   all; one that drags earns an explanation. */
+.boot-hint {
+  font-size: 0.875rem;
+  color: var(--fg-tertiary);
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity var(--t-slow) var(--ease), transform var(--t-slow) var(--ease);
+}
+.boot-hint[data-on='true'] { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-caret[data-blink='true'] { animation: none; }
+  .boot-hint { transition: none; }
+}
+
+/* ============================================================
+   TASK CONVERSATION — asking the agent for detail
+   ============================================================ */
+
+.tc {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--separator);
+  background: var(--bg-sunken);
+}
+
+/* `.tc` sets column direction for the live conversation; the empty state is a
+   single row and has to say so, or the prompt, icon and button stack into a
+   placeholder taller than the transcript it is standing in for. */
+/* As a column the empty state has height to use, so it reads as an invitation
+   rather than a strip wedged under the task list. */
+.tc-empty {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--fg-tertiary);
+}
+/* No `flex: 1` on the paragraph. It was there when this was a single row and
+   the text had to absorb the slack; in a column it stretched instead, pushing
+   the button to the floor of the panel. */
+.tc-empty svg,
+.tc-empty p,
+.tc-empty .btn { flex: none; }
+.tc-empty p { min-width: 0; max-width: 34ch; }
+
+.tc-subject {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 20px 10px;
+  min-width: 0;
+  border-bottom: 1px solid var(--separator);
+}
+.tc-subject-label {
+  flex: none;
+  font-size: 0.6875rem;
+  color: var(--fg-tertiary);
+}
+.tc-subject-title {
+  min-width: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tc-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 20px 10px;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.tc-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
+.tc-chip {
+  padding: 5px 11px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--separator-strong);
+  background: var(--bg-elevated);
+  color: var(--fg-secondary);
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.tc-chip:hover { border-color: var(--fg-tertiary); color: var(--fg); }
+
+.tc-turn { display: grid; gap: 6px; }
+/* The person's turn sits right, the agent's left — the arrangement every chat
+   surface already taught, so nothing needs a name badge. */
+.tc-turn[data-role='you'] { justify-items: end; }
+.tc-turn[data-role='you'] .tc-text {
+  background: var(--fg);
+  color: var(--bg);
+  border-radius: var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg);
+  max-width: 80%;
+}
+.tc-turn[data-role='agent'] .tc-text {
+  color: var(--fg-secondary);
+  max-width: 46ch;
+}
+.tc-text {
+  padding: 7px 12px;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.tc-turn[data-role='agent'] .tc-text { padding-inline: 0; }
+
+.tc-working { display: flex; align-items: center; gap: 8px; }
+.tc-spin { animation: tc-spin 900ms linear infinite; }
+@keyframes tc-spin { to { transform: rotate(360deg); } }
+
+.tc-steps {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-left: 20px;
+  list-style: decimal;
+  font-size: 0.78125rem;
+  line-height: 1.45;
+  color: var(--fg-secondary);
+}
+.tc-steps li::marker { color: var(--fg-tertiary); }
+
+.tc-error {
+  font-size: 0.78125rem;
+  line-height: 1.45;
+  color: var(--danger);
+}
+
+.tc-compose {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 20px 18px;
+}
+.tc-field {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  max-height: 7.5rem;
+  padding: 9px 12px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--separator-strong);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.tc-field::placeholder { color: var(--fg-tertiary); }
+.tc-field:focus { outline: none; border-color: var(--fg-tertiary); }
+.tc-field:disabled { opacity: 0.6; }
+
+.tc-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  margin-bottom: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fg);
+  color: var(--bg);
+  cursor: pointer;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.tc-send:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* One column below the desktop breakpoint: 420px cannot hold two, and the
+   conversation is the half you reach for second. */
+@media (max-width: 1023px) {
+  .rc-inspect-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .tc {
+    border-left: 0;
+    border-top: 1px solid var(--separator);
+    max-height: 46dvh;
+  }
+  .tc-empty {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    padding: 14px 18px;
+  }
+  .tc-empty p { flex: 1; max-width: none; }
+  .tc-subject, .tc-log, .tc-compose { padding-inline: 18px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-spin { animation: none; }
+}
+
+.rc-inspect-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 18px 14px 26px;
+  border-top: 1px solid var(--separator);
+  background: var(--bg-elevated);
+}
+.rc-inspect-foot .btn { flex: none; }
+.rc-inspect-del {
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--fg-tertiary);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.rc-inspect-del:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.rc-inspect-foot-danger {
+  display: block;
+  background: color-mix(in srgb, var(--danger) 7%, var(--bg-elevated));
+}
+.rc-inspect-confirm {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--fg);
+  margin-bottom: 10px;
+}
+.rc-inspect-confirm-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* Text takes the page ground, not white. Dark mode's danger is a light red,
+   and white on it lands near 2.5:1 — the ground colour inverts with the fill
+   and clears 6:1 in both appearances. */
+.rc-inspect-del-go {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--bg);
+}
+.rc-inspect-del-go:hover { opacity: 0.88; }
+
+/* Below the desktop breakpoint the panel is a sheet on the bottom edge: a
+   352px column beside a 375px viewport is not a panel, it is the whole app. */
+@media (max-width: 1023px) {
+  .rc-inspect {
+    top: auto;
+    left: var(--dock-inset);
+    right: var(--dock-inset);
+    bottom: var(--dock-inset);
+    width: auto;
+    height: 86dvh;
+    transform: none;
+    animation-name: rc-inspect-up;
+  }
+  @keyframes rc-inspect-up {
+    from { opacity: 0; transform: translateY(24px); }
+    to { opacity: 1; transform: none; }
+  }
+  .rc-inspect-head { padding: 18px 14px 12px 18px; }
+  .rc-inspect-title, .rc-inspect-rename { font-size: 1.25rem; }
+  .rc-inspect-status { padding: 0 18px 14px; }
+  .rc-inspect-scroll { padding: 16px 18px; }
+  .rc-inspect-foot { padding: 12px 14px 12px 18px; }
+}
+
+@media (max-width: 640px) {
+  /* Only the embedded canvas gets a fixed band. `.rc-full` is the workspace
+     and owns the viewport; this rule used to win on source order and left the
+     drawing occupying the top 380px of a phone with black below it. */
+  .rc:not(.rc-full) { height: 380px; }
+  /* The caption and the zoom cluster are both top-anchored islands, and at
+     402px the caption was painting straight over the buttons.
+     Pinch already zooms on a touch screen, so the two zoom steppers are the
+     ones that go: framing the whole roadmap is the only one of the three with
+     no gesture behind it. */
+  .rc-tool[data-step] { display: none; }
+  /* The caption starts clear of the dock (8 + 48 + 12 = 68px) and has to stop
+     clear of the fit button, so its ceiling is the width between them. */
+  .rc-caption { max-width: calc(100vw - 140px); }
+  .rc-caption-title {
+    font-size: 0.875rem;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rc-node,
+  .rc-bar-fill,
+  .rc-inspect-meter-fill,
+  .rc .react-flow__handle { transition: none; }
+  .rc-node:hover { transform: none; }
+  .rc-inspect,
+  .rc-menu,
+  .rc-notice { animation: none; }
+}
+
+/* ============================================================
+   PHASE PAGE — the room you work in
+   ------------------------------------------------------------
+   Two columns, and the split is load-bearing: the left is what
+   you act on, the right is what you glance at. Nothing here is
+   labelled with a kicker and nothing states in chrome what a
+   sentence says better — the old page opened with three
+   stacked uppercase labels and a four-row property grid before
+   any of the work.
+   ============================================================ */
+
+.pp {
+  /* Full width, two tracks. The page fills the display and the *text* keeps its
+     measure — the hero's title and prose carry their own caps, so a wide window
+     buys more room for the list and the support column rather than longer lines
+     nobody can read. */
+  --pp-gutter: clamp(20px, 3vw, 44px);
+  --pp-agent: clamp(320px, 25vw, 420px);
+  --pp-bar-h: 56px;
+  /* The measure prose is set to. Only prose — a paragraph needs a line length;
+     a list of actions does not, and capping the whole column just moved the gap
+     from between the two columns to inside the left one, which looks the same. */
+  --pp-read: 72ch;
+  min-height: 100dvh;
+  /* One ground, no panels. The page had been sunk so a raised card could lift
+     off it; with the card gone there is nothing to lift, and a second surface
+     colour would only be a card drawn without its edges. */
+  background: var(--bg);
+}
+
+/* Context, carried rather than read once.
+
+   This replaces a 52px page title plus a 171px block of position, progress,
+   minutes and two dependency lists — which sat between the heading and the
+   action, so the thing the product exists to surface was the third heading you
+   met. Compressed to one row, it is legible at a glance and, being sticky, is
+   available for the whole session instead of only the first screen. */
+.pp-bar {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+}
+.pp-bar-in {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 14px var(--pp-gutter) 13px;
+}
+
+.pp-crumbs {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.pp-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 24ch;
+  flex: none;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  font-size: 0.8125rem;
+  color: var(--fg-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.pp-back:hover { background: var(--fill-hover); color: var(--fg); }
+.pp-back svg { flex: none; }
+.pp-crumb-sep { color: var(--separator-strong); flex: none; }
+
+/* The phase names the page, so it is the h1 — but it is context for the action
+   below it, not the subject, and it is set to say so. */
+.pp-here {
+  min-width: 0;
+  font-size: 0.9375rem;
+  font-weight: 560;
+  letter-spacing: -0.012em;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pp-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  flex: none;
+}
+.pp-stat > div { display: flex; align-items: baseline; gap: 6px; }
+.pp-stat dt {
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+  color: var(--fg-tertiary);
+}
+.pp-stat dd { font-size: 0.8125rem; color: var(--fg); }
+
+/* Progress as the bar's own lower edge: the figures above state it exactly,
+   this states it pre-attentively, and it costs no vertical space because the
+   boundary between chrome and work had to be drawn anyway. */
+.pp-rule {
+  position: relative;
+  height: 1px;
+  background: var(--separator);
+  overflow: hidden;
+}
+.pp-rule span {
+  display: block;
+  height: 100%;
+  background: var(--fg);
+  transform-origin: left;
+  transition: transform var(--t-slow) var(--ease);
+}
+
+.pp-body { padding-inline: var(--pp-gutter); }
+/* The two tracks sit close. A wide gutter between them read as a gap in the
+   page rather than a division of it — the rule on the support column is the
+   division, and it does not need forty pixels of runway to be seen. */
+.pp-body[data-split='true'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--pp-agent);
+  gap: clamp(20px, 2vw, 32px);
+  align-items: start;
+}
+.pp-work { min-width: 0; padding-bottom: 120px; }
+/* Prose gets a measure; structure fills the column. The hairlines all run to
+   the same edge because that edge is now the column itself. */
+.pp-band-note,
+.pp-cleared,
+.pp-empty-text { max-width: var(--pp-read); }
+/* Without a column beside it the work is a document, and a document is
+   centred at a measure rather than stretched across a monitor. */
+.pp-body:not([data-split='true']) .pp-work { max-width: 880px; margin-inline: auto; }
+.pp-alone {
+  max-width: 640px;
+  margin: 0 auto;
+  padding-bottom: 120px;
+  margin: 0 auto;
+  padding: 28px var(--pp-gutter) 120px;
+}
+.pp-alone .pp-back { margin-bottom: 26px; }
+
+.pp-lede {
+  margin-top: 30px;
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--fg-secondary);
+  max-width: 66ch;
+}
+
+/* The subject of the page: alone above the fold, generous, on its own ground.
+   The surface is what gives the action weight now that the 52px title is gone
+   — depth doing the job size used to do badly. */
+.pp-hero {
+  /* The subject of the page, and no box around it. A card would be the lazy
+     way to say "this one matters" — it says it with a border instead of with
+     hierarchy, and it boxes in an action whose whole claim is that it is the
+     page. So: the room it needs above and below, a hairline where the next
+     thing starts, and type doing the work. */
+  padding-block: clamp(30px, 4.5vw, 52px) clamp(28px, 4vw, 44px);
+  border-bottom: 1px solid var(--separator);
+}
+
+.pp-locked {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 30px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--separator);
+  color: var(--fg-secondary);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  max-width: 62ch;
+}
+.pp-locked svg { margin-top: 2px; color: var(--fg-tertiary); }
+.pp-locked strong { color: var(--fg); font-weight: 600; }
+
+.pp-cleared {
+  margin-bottom: 30px;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+  color: var(--fg-secondary);
+  max-width: 56ch;
+}
+
+.pp-band + .pp-band { margin-top: 30px; }
+.pp-band-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--font-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+.pp-band-count {
+  font-family: var(--font-num);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  color: var(--fg-tertiary);
+}
+.pp-band-toggle { cursor: pointer; }
+.pp-band-toggle:hover { color: var(--fg); }
+.pp-band-toggle:hover .pp-band-chev { color: var(--fg); }
+.pp-band-chev {
+  color: var(--fg-tertiary);
+  transition: transform var(--t-base) var(--ease);
+}
+.pp-band-chev[data-open='true'] { transform: rotate(180deg); }
+
+.pp-rows { display: grid; list-style: none; }
+
+.pp-row {
+  border-radius: var(--r-sm);
+  transition: background var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease);
+}
+.pp-row + .pp-row { border-top: 1px solid var(--separator); }
+.pp-row[data-drag='true'] { opacity: 0.4; }
+/* The drop target is a line, not a highlighted box: it says where the row will
+   land rather than which row is being hovered. */
+.pp-row[data-over='true'] { box-shadow: inset 0 2px 0 -0.5px var(--fg); }
+.pp-row[data-state='locked'] { opacity: 0.65; }
+/* A row waiting its turn. Dimmed rather than struck through or greyed to
+   illegibility: it is not unavailable, it is not yet — and you still need to
+   read it to decide whether to reach for "Not now" on the action above. */
+.pp-row-hit:disabled { opacity: 0.62; cursor: default; }
+.pp-row-hit:disabled .pp-check { border-style: dashed; }
+.pp-row:has(.pp-row-hit:disabled):hover { background: none; }
+
+/* Said once above the list, so the rule does not repeat per row. */
+.pp-band-note {
+  margin: -4px 0 12px;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--fg-tertiary);
+  max-width: 62ch;
+}
+.pp-band-note strong { color: var(--fg-secondary); font-weight: 560; }
+
+.pp-row-main { display: flex; align-items: flex-start; }
+
+.pp-row-hit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 10px 13px 8px;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  color: var(--fg);
+  cursor: pointer;
+}
+.pp-row-hit:disabled { cursor: not-allowed; }
+.pp-row:not([data-state='locked']):hover { background: var(--fill); }
+
+.pp-check {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 1.5px solid var(--fg-tertiary);
+  display: grid;
+  place-items: center;
+  color: var(--bg);
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.pp-check-sm { width: 13px; height: 13px; border-width: 1.4px; border-radius: 4px; }
+.pp-row[data-state='done'] .pp-check {
+  background: var(--fg-tertiary);
+  border-color: var(--fg-tertiary);
+}
+.pp-row[data-state='locked'] .pp-check {
+  border-style: dashed;
+  border-color: var(--separator-strong);
+}
+.pp-row:not([data-state='locked']):hover .pp-check { border-color: var(--fg); }
+
+.pp-row-body { min-width: 0; flex: 1; display: block; }
+.pp-row-title {
+  overflow-wrap: anywhere;
+  display: block;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  letter-spacing: -0.006em;
+}
+.pp-row[data-state='done'] .pp-row-title {
+  color: var(--fg-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: var(--separator-strong);
+}
+.pp-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 5px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+
+.pp-row-move {
+  flex: none;
+  display: flex;
+  gap: 1px;
+  padding: 10px 6px 0 0;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.pp-row:hover .pp-row-move,
+.pp-row-move:focus-within { opacity: 1; }
+@media (hover: none) {
+  .pp-row-move { opacity: 1; }
+}
+.pp-row-move button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--fg-tertiary);
+  cursor: grab;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.pp-row-move button:hover:not(:disabled) { background: var(--fill-active); color: var(--fg); }
+.pp-row-move button:disabled { opacity: 0.3; cursor: default; }
+
+.pp-row-steps {
+  display: grid;
+  gap: 1px;
+  margin: 0 0 10px 37px;
+  padding-left: 12px;
+  border-left: 1px solid var(--separator-strong);
+  list-style: none;
+}
+.pp-row-steps button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.pp-row-steps button:hover:not(:disabled) { background: var(--fill-hover); }
+.pp-row-steps button:disabled { opacity: 0.55; cursor: default; }
+.pp-row-steps li[data-done='true'] button {
+  color: var(--fg-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: var(--separator-strong);
+}
+.pp-row-steps li[data-done='true'] .pp-check {
+  background: var(--fg-tertiary);
+  border-color: var(--fg-tertiary);
+}
+
+/* Adding is a line in the list, not a button that opens something. */
+.pp-add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 10px 10px 8px;
+  border-radius: var(--r-sm);
+  color: var(--fg-tertiary);
+  transition: background var(--t-fast) var(--ease);
+}
+.pp-add:hover, .pp-add:focus-within { background: var(--fill); color: var(--fg-secondary); }
+.pp-add svg { flex: none; }
+.pp-add input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.9375rem;
+  color: var(--fg);
+  outline: none;
+}
+.pp-add input::placeholder { color: var(--fg-tertiary); }
+
+/* ---- below: reference ----------------------------------------------------
+   Everything past the action. Quieter and denser on purpose: this is what you
+   consult, not what you do.
+   -------------------------------------------------------------------------- */
+.pp-ref { margin-top: clamp(40px, 6vw, 64px); }
+
+.pp-num {
+  /* The one place monospace earns itself: figures you compare. */
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9375em;
+}
+.pp-dim { color: var(--fg-tertiary); }
+
+/* The row the agent has open. A left inset rule reading as one object with the
+   thread docked beneath it, rather than a highlight competing with hover. */
+.pp-row[data-asking='true'] {
+  background: var(--fill);
+  border-radius: var(--r-md);
+  box-shadow: inset 2px 0 0 var(--fg);
+}
+.pp-row-ask { color: var(--fg-tertiary); }
+.pp-row[data-asking='true'] .pp-row-ask,
+.pp-row[data-asking='true'] .pp-row-move { opacity: 1; color: var(--fg); }
+
+/* Where this phase sits. Last, because it is the question you ask on the way
+   out, not on arrival. */
+.pp-where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 44px;
+  padding-top: 20px;
+  border-top: 1px solid var(--separator);
+}
+.pp-where-go {
+  display: grid;
+  gap: 2px;
+  flex: 1 1 220px;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.pp-where-go:hover { background: var(--fill); }
+.pp-where-dir { font-size: 0.6875rem; color: var(--fg-tertiary); }
+.pp-where-name {
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  color: var(--fg-secondary);
+}
+.pp-where-go:hover .pp-where-name { color: var(--fg); }
+.pp-where-unlocks {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 100%;
+  padding: 9px 11px;
+}
+.pp-where-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+
+/* The toast, and the way back out of a destructive act.
+
+   Undo lives here rather than in a confirmation dialog in front of each
+   delete: deleting, replacing a breakdown and dropping a link are frequent and
+   usually intended, and a dialog taxes the ninety-nine correct uses to catch
+   the one mistake. It is also the only shape that can rescue a destructive
+   step the person did not know they were taking. */
+.pp-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 20;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(46ch, calc(100vw - 32px));
+  padding: 9px 10px 9px 14px;
+  border-radius: var(--r-md);
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  box-shadow: 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+  animation: rise var(--t-base) var(--ease-soft) both;
+}
+.pp-notice-text {
+  min-width: 0;
+  /* A pasted or generated title can be one unbroken 300-character token; the
+     toast has to wrap it rather than run off the viewport. */
+  overflow-wrap: anywhere;
+}
+.pp-notice-undo {
+  flex: none;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--bg) 20%, transparent);
+  color: var(--bg);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 560;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.pp-notice-undo:hover { background: color-mix(in srgb, var(--bg) 32%, transparent); }
+.pp-notice-undo:focus-visible { outline: 2px solid var(--bg); outline-offset: 2px; }
+
+/* The phase is gone. Its own heading style, because this state has no action
+   to lead it and the sentence is the whole page. */
+.pp-gone-head {
+  margin-top: 24px;
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 3.4vw, 2.125rem);
+  font-weight: 620;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: var(--fg);
+  text-wrap: balance;
+}
+
+/* An empty phase. Names the state and points at both ways out of it, which the
+   metadata cell this replaces did not. */
+.pp-empty {
+  padding-block: clamp(30px, 4.5vw, 52px) clamp(28px, 4vw, 44px);
+  border-bottom: 1px solid var(--separator);
+}
+.pp-empty-head {
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+.pp-empty-text {
+  margin-top: 8px;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--fg-secondary);
+  max-width: 52ch;
+}
+
+/* ---- the agent -----------------------------------------------------------
+   A standing column, built the way a task app's activity rail is: it fills the
+   viewport beside the work, its composer is docked at the bottom, and the body
+   above it is never blank.
+
+   An earlier version was a fixed 720px panel holding three chips and an empty
+   log, ending five hundred pixels before the page did. The emptiness was the
+   fault, not the column — so this one is full height and opens showing what the
+   agent has already done to the action rather than a void waiting to be used.
+   -------------------------------------------------------------------------- */
+.pa {
+  position: sticky;
+  top: var(--pp-bar-h);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: calc(100dvh - var(--pp-bar-h));
+  border-left: 1px solid var(--separator);
+  margin-right: calc(var(--pp-gutter) * -1);
+  padding-right: var(--pp-gutter);
+}
+
+.pa-head {
+  padding: 16px 0 12px 18px;
+  border-bottom: 1px solid var(--separator);
+}
+/* Which action the column is about. Two lines, then clipped: the full title is
+   in the `title` attribute and, more usefully, on the left of the screen. */
+.pa-subject {
+  font-size: 0.8125rem;
+  font-weight: 550;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.pa-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 2px 16px 18px;
+}
+
+/* Reading material, closing the column. It sits after the composer because the
+   conversation is the doing and this is what the doing produced. It had once
+   been stacked under the action's controls, where it grew every time research
+   ran and pushed "Start focus" down the page — a primary control should not
+   move because a list got longer. */
+.pa-read {
+  flex: none;
+  padding: 12px 2px 20px 18px;
+  border-top: 1px solid var(--separator);
+  max-height: 34vh;
+  overflow-y: auto;
+}
+.pa-read-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+  color: var(--fg-tertiary);
+}
+.pa-read-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--fg-secondary);
+}
+
+/* What the agent has already produced, read off the task rather than the
+   transcript — so it survives a reload and the column is never empty. */
+.pa-standing { display: grid; gap: 14px; }
+.pa-blank {
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--fg-secondary);
+}
+
+.pa-turn { display: grid; gap: 7px; }
+.pa-turn[data-role='you'] { justify-items: end; }
+.pa-turn[data-role='you'] .pa-text {
+  max-width: 88%;
+  padding: 6px 11px;
+  border-radius: var(--r-md);
+  background: var(--fill-hover);
+}
+.pa-text {
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--fg);
+  white-space: pre-wrap;
+  /* Agent replies and pasted instructions both carry bare URLs, which are one
+     unbroken token as far as the line-breaker is concerned. */
+  overflow-wrap: anywhere;
+}
+.pa-turn[data-role='agent'] .pa-text { color: var(--fg-secondary); }
+.pa-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-secondary);
+}
+.pa-spin { animation: tc-spin 900ms linear infinite; }
+
+.pa-steps {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+}
+.pa-steps li::marker { color: var(--fg-tertiary); }
+.pa-steps li { overflow-wrap: anywhere; }
+
+.pa-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+/* Recovery beside the problem. An error that only says what broke leaves the
+   person to guess whether trying again is worth it. */
+.pa-retry {
+  flex: none;
+  padding: 2px 9px;
+  border: 1px solid currentColor;
+  border-radius: var(--r-pill);
+  background: none;
+  font: inherit;
+  font-size: 0.75rem;
+  color: inherit;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease);
+}
+.pa-retry:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+
+/* The composer, docked. It stays on screen while the thread above it scrolls,
+   which is the arrangement every message surface has taught. */
+.pa-dock {
+  flex: none;
+  display: grid;
+  gap: 9px;
+  padding: 12px 0 14px 18px;
+  border-top: 1px solid var(--separator);
+}
+
+.pa-modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  /* Sized to its labels and never squeezed: as a grid child it would otherwise
+     stretch, and as a flex child take a 0% basis and wrap "Break down". */
+  justify-self: start;
+}
+.pa-modes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.pa-modes button:hover { color: var(--fg); }
+.pa-modes button[data-on='true'] {
+  background: var(--bg-elevated);
+  color: var(--fg);
+  box-shadow: var(--shadow-1);
+}
+
+.pa-compose { display: flex; align-items: flex-end; gap: 8px; }
+.pa-field {
+  flex: 1;
+  min-width: 0;
+  max-height: 150px;
+  padding: 8px 11px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-sm);
+  background: var(--bg-elevated);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--fg);
+  resize: none;
+  overflow-y: auto;
+}
+.pa-field::placeholder { color: var(--fg-tertiary); }
+.pa-field:focus { outline: none; border-color: var(--fg-tertiary); }
+.pa-field:disabled { opacity: 0.6; }
+.pa-send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--fg);
+  color: var(--bg);
+  cursor: pointer;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.pa-send:disabled { opacity: 0.35; cursor: not-allowed; }
+
+.pa-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pa-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 5px 10px;
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--r-pill);
+  background: var(--bg-elevated);
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.pa-chip:hover { border-color: var(--fg-tertiary); color: var(--fg); }
+
+/* Said before the wait, not during it: the point is to let the person decide
+   whether to spend the minute, which is only useful in advance. */
+.pa-note {
+  font-size: 0.6875rem;
+  line-height: 1.45;
+  color: var(--fg-tertiary);
+}
+
+/* ---- resources -----------------------------------------------------------
+   Rendered in three places — the promoted action, a list row, the agent's own
+   transcript — so the only variable is `data-compact`, which drops the reason
+   sentence where the surrounding density cannot afford it.
+   -------------------------------------------------------------------------- */
+.rl { display: grid; gap: 2px; list-style: none; margin: 0; padding: 0; }
+.rl-item { position: relative; display: flex; align-items: stretch; }
+.rl-hit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 9px;
+  border-radius: var(--r-sm);
+  color: inherit;
+  text-decoration: none;
+  transition: background var(--t-fast) var(--ease);
+}
+.rl-hit:hover { background: var(--fill); }
+.rl-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  color: var(--fg-secondary);
+}
+/* Two kinds earn a colour, because they are the two you scan for: the official
+   reference, and the thing you watch instead of reading. The rest stay neutral
+   rather than turning the list into a legend. */
+.rl-icon[data-kind='doc'] { color: var(--chain-core); }
+.rl-icon[data-kind='video'] { color: var(--chain-added); }
+.rl-body { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.rl-title {
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--fg);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.rl-hit:hover .rl-title { text-decoration: underline; text-underline-offset: 2px; }
+.rl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.6875rem;
+  color: var(--fg-tertiary);
+}
+.rl-kind {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-size: 0.625rem;
+}
+.rl-why {
+  overflow-wrap: anywhere;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+  margin-top: 2px;
+}
+.rl-out {
+  flex: none;
+  margin-top: 4px;
+  color: var(--fg-tertiary);
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease);
+}
+.rl-hit:hover .rl-out, .rl-hit:focus-visible .rl-out { opacity: 1; }
+
+.rl-drop {
+  display: grid;
+  place-items: center;
+  flex: none;
+  align-self: flex-start;
+  width: 24px;
+  height: 24px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--fg-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.rl-item:hover .rl-drop, .rl-drop:focus-visible { opacity: 1; }
+.rl-drop:hover { color: var(--danger); }
+
+.rl[data-compact='true'] .rl-hit { padding: 5px 8px; gap: 8px; }
+.rl[data-compact='true'] .rl-icon { width: 20px; height: 20px; }
+.rl[data-compact='true'] .rl-title { -webkit-line-clamp: 1; }
+
+/* Under the promoted action the list gets a heading and a rule, because it is
+   competing with the action's own controls for attention and needs to say what
+   it is before it says what is in it. */
+.wf-now-links {
+  margin: 22px 0 26px;
+  padding-top: 18px;
+  border-top: 1px solid var(--separator);
+}
+.wf-now-links-head {
+  font-size: 0.75rem;
+  color: var(--fg-tertiary);
+  margin-bottom: 8px;
+}
+
+/* Below the split, the agent stops being a column and becomes the last band of
+   the page. The action stays first at every width — that ordering is the whole
+   reason this page was rebuilt, and a chat panel above an action the reader has
+   not seen yet is the exact mistake it replaced. */
+@media (max-width: 1023px) {
+  .pp-body[data-split='true'] { display: block; }
+  .pp-work { max-width: none; padding-bottom: 40px; }
+  .pa {
+    position: static;
+    height: auto;
+    border-left: 0;
+    border-top: 1px solid var(--separator);
+    margin-right: 0;
+    padding-right: 0;
+    padding-bottom: 100px;
+  }
+  .pa-head, .pa-log, .pa-dock, .pa-read { padding-left: 0; }
+  .pa-read { max-height: none; padding-bottom: 0; }
+  .pa-log { max-height: 60vh; }
+  .pa-dock {
+    position: sticky;
+    bottom: 0;
+    background: var(--bg-sunken);
+  }
+}
+
+@media (max-width: 640px) {
+  .pp { --pp-gutter: 16px; }
+  .pp-bar-in { flex-wrap: wrap; gap: 6px 14px; padding-block: 11px 10px; }
+  .pp-crumbs { flex: 1 1 100%; }
+  .pp-stat { gap: 14px; margin-left: -2px; }
+  .pp-hero { padding: 22px 18px; border-radius: var(--r-lg); }
+  .pp-where-go { flex-basis: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf-now, .pp-notice { animation: none; }
+  .pp-notice-undo, .pa-retry { transition: none; }
+  .pp-band-chev, .pp-rule span { transition: none; }
+  .pa-spin { animation: none; }
+}
+
+
+/* ============================================================
+   WORKSPACE — the canvas as the whole page
+   ============================================================ */
+
+.space-shell {
+  position: relative;
+  height: 100dvh;
+  overflow: hidden;
+}
+/* The rail overlays the canvas rather than shrinking it: on a drawing surface
+   a drawer should slide over the sheet, not reflow it. */
+@media (min-width: 1024px) {
+  .app-shell.space-shell,
+  .app-shell.space-shell[data-rail='closed'] {
+    display: block;
+    grid-template-columns: none;
+  }
+}
+.space-shell .app-column { height: 100dvh; min-height: 0; }
+/* No column padding here: the drawing runs to the edges and every control
+   floats on top of it. */
+.space-canvas {
+  position: absolute;
+  inset: 0;
+  /* What the inspector is occupying. The islands read it so they step aside
+     when the panel opens, instead of sliding underneath it. */
+  --rc-right: 14px;
+}
+/* Matches the sheet's own clamp, so the floating islands step aside by exactly
+   what it takes rather than by the width the panel used to be. */
+.space-canvas[data-inspector='open'] {
+  --rc-right: calc(clamp(420px, 58vw, 1040px) + var(--dock-inset) * 2);
+}
+
+/* Islands clear the dock on the left and the inspector on the right. */
+.space-canvas .react-flow__panel.left { left: calc(var(--dock-inset) + var(--dock-w) + 12px); }
+.space-canvas .react-flow__panel.bottom { bottom: 14px; }
+.space-canvas .react-flow__panel.top { top: 14px; }
+.space-canvas .react-flow__panel.right { right: var(--rc-right); }
+.space-canvas .react-flow__panel {
+  transition: right var(--t-base) var(--ease-soft), transform var(--t-base) var(--ease-soft);
+}
+/* The filter bar is centred on the drawing, so it has to be nudged by half of
+   whatever the panel took, not by all of it. */
+.space-canvas[data-inspector='open'] .react-flow__panel.bottom.center {
+  transform: translateX(calc(-50% - (var(--rc-right) - 14px) / 2));
+}
+
+/* The constraint island slides left to stay centred on the visible canvas, and
+   the hint is what it slides into. The hint is a first-run affordance — by the
+   time a phase is open its job is done — so it yields rather than the island
+   stopping short of centre. */
+.space-canvas[data-inspector='open'] .react-flow__panel.bottom.left {
+  display: none;
+}
+
+/* Below the desktop breakpoint the panel is a bottom sheet: it takes height,
+   not width, so there is nothing to slide aside and the island would sit under
+   the sheet instead. */
+@media (max-width: 1023px) {
+  .space-canvas[data-inspector='open'] { --rc-right: 14px; }
+  .space-canvas[data-inspector='open'] .react-flow__panel.bottom.center {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .space-canvas .react-flow__panel.left { left: 14px; }
+  .space-canvas .react-flow__panel.top.left { top: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .space-canvas .react-flow__panel { transition: none; }
+}

@@ -39,3 +39,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Python agent service
+services/agents/.venv/
+services/agents/**/__pycache__/
+services/agents/.sessions/
+services/agents/.pytest_cache/
+*.py[cod]

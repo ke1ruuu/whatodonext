@@ -106,6 +106,7 @@ export const Dock: React.FC<DockProps> = ({
         type="button"
         className="dock-btn"
         onClick={(event) => onToggleDarkMode(originOf(event.currentTarget))}
+        data-theme-toggle
         title={isDarkMode ? 'Switch to light' : 'Switch to dark'}
       >
         {isDarkMode ? (

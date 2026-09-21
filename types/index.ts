@@ -4,6 +4,31 @@ export type ContextType = 'quick_win' | 'deep_work' | 'creative' | 'admin' | 're
 
 export type GoalCategory = 'tech' | 'business' | 'learning';
 
+/** What a resource is, which decides its icon and how it is described. */
+export type ResourceKind = 'doc' | 'article' | 'video' | 'repo' | 'course' | 'tool';
+
+/**
+ * Something external worth opening before starting an action.
+ *
+ * Every one of these came back from a page the research agent actually loaded
+ * in the AgentCore browser — the service drops anything whose host it never
+ * visited — so a link here is a link that resolved at least once.
+ */
+export interface TaskResource {
+  id: string;
+  taskId: string;
+  title: string;
+  url: string;
+  kind: ResourceKind;
+  /** Publisher or domain, for the line under the title. */
+  source: string;
+  /** One sentence on why this helps with *this* action. */
+  why: string;
+  /** Rough read or watch time, when the agent could tell. */
+  minutes?: number;
+  addedAt?: string;
+}
+
 export interface TaskItem {
   id: string;
   milestoneId: string;
@@ -20,6 +45,8 @@ export interface TaskItem {
   subtasks?: TaskItem[];
   prerequisites?: string[]; // IDs of tasks that must be completed first
   notes?: string;
+  /** Links the research agent found and the person kept. */
+  resources?: TaskResource[];
 }
 
 export interface Milestone {
@@ -31,6 +58,29 @@ export interface Milestone {
   isCompleted: boolean;
   targetDate?: string;
   tasks: TaskItem[];
+  /** Where the user parked this phase on the canvas. Absent until it is
+      dragged, and then the auto-layout stops deciding for it. */
+  canvasX?: number;
+  canvasY?: number;
+}
+
+/**
+ * A gate between two phases: `toId` stays locked until every task in `fromId`
+ * is done. This is the roadmap's real dependency, and since a phase can have
+ * several upstreams and several downstreams, the roadmap is a DAG rather than
+ * the chain `milestone.order` used to imply.
+ */
+export interface PhaseDependency {
+  fromId: string;
+  toId: string;
+  /**
+   * True for the chain the decomposition agent produced.
+   *
+   * That chain is the roadmap — the order the work actually has to happen in —
+   * so it is not the user's to cut. They can add their own links beside it and
+   * remove those freely; these stay put.
+   */
+  generated?: boolean;
 }
 
 export interface Goal {
@@ -46,22 +96,24 @@ export interface Goal {
   color?: string;
   whyStatement?: string;
   milestones: Milestone[];
+  /** Phase-to-phase gates. A goal that predates the canvas has none stored, and
+      reading one synthesizes the linear chain from `milestone.order`, so it
+      opens exactly as it always did. */
+  dependencies?: PhaseDependency[];
   isArchived?: boolean;
-}
-
-export interface NextActionAnalysis {
-  task: TaskItem | null;
-  milestone: Milestone | null;
-  reason: string;
-  matchScore: number;
-  allEligibleTasks: { task: TaskItem; milestone: Milestone; reason: string }[];
+  /** Aggregate used for goals whose detailed roadmap has not been loaded yet. */
+  progressSummary?: {
+    totalTasks: number;
+    completedTasks: number;
+    totalEstimatedMinutes: number;
+    completedMinutes: number;
+  };
 }
 
 export interface FilterOptions {
   maxMinutes?: number; // e.g. 15, 30, 60, or undefined for any
   energyLevel?: EnergyLevel | 'any';
   context?: ContextType | 'any';
-  milestoneId?: string | 'all';
 }
 
 export interface FocusSessionState {

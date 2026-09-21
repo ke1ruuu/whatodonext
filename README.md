@@ -65,53 +65,65 @@ What To Do Next operates through a coordinated interaction loop powered by an ag
 
 ---
 
-### 2. Under the Hood: The Multi-Agent Architecture
+### 2. Under the Hood: The Agent Service
 
-The `/agents` layer is built as a resilient, multi-agent mesh backed by multi-tier caching and circuit breaking:
+The agents run as a Python service (`services/agents`) built on the **AWS Strands
+Agents SDK**. Next.js calls it over HTTP; the service is stateless and never
+touches the database.
 
 ```
-                                  [Incoming Request]
-                                          │
-                    ┌─────────────────────┴─────────────────────┐
-                    ▼                                           ▼
-          [Intent Verifier Agent]                   [Multi-Tier AI Cache]
-          • Fast-path guardrails (<1ms)             • L1 In-Memory (<0.1ms)
-          • Injection & spam detection              • L2 Upstash Redis (<15ms)
-          • Heuristic categorization                • Normalized semantic fingerprints
-                    │
-                    ▼
-       [Conversational Interview Agent]
-       • Dynamic context reflection
-       • Natural timeframe parsing
-                    │
-                    ▼
-        [Roadmap Architect Agent]
-        • Domain-calibrated generation
-        • Milestone & dependency sequencing
-                    │
-                    ▼
-          [Model Execution Engine]
-          ├── 1. Primary: AWS Bedrock via @strands-agents/sdk (amazon.nova-micro-v1:0)
-          ├── 2. Circuit Breaker: Auto-cooldown for rate limits (429/503)
-          ├── 3. Bedrock Fallback Pool (nova-lite, claude-3-5-haiku, llama3)
-          └── 4. Generative Heuristic Engine: Deterministic offline synthesis
-                    │
-          ┌─────────┴─────────┐
-          ▼                   ▼
-[Next Action Arbiter]   [Task Breakdown Agent]
-• Constraint ranking     • 3-stage micro-steps
-• Momentum tips          • 5-15 min low-friction
+  Next.js (server actions + SSE route)
+            │  HTTP, X-Agents-Token
+            ▼
+  ┌─────────────────────────────────────────────┐
+  │  services/agents  — FastAPI + Strands        │
+  │                                              │
+  │  Guardrails      deterministic scope + spam  │
+  │                  checks before any model call│
+  │  Agents          roadmap · task breakdown ·  │
+  │                  research · intent verifier  │
+  │                  · interview · next action   │
+  │  Skills          per-category roadmap rules  │
+  │                  loaded as markdown          │
+  │  Runner          structured output, result   │
+  │                  cache, model cascade,        │
+  │                  cancelling timeouts          │
+  │  Hooks           per-invocation model latency│
+  └─────────────────────────────────────────────┘
+            │
+            ▼
+  Amazon Bedrock (Converse) or Bedrock Mantle (OpenAI-compatible)
 ```
 
-* **Intent Verifier Agent** (`agents/intent-verifier/`): Runs instantaneous regex guardrails (<1ms) against spam and prompt injection, falling back to structured LLM evaluation to validate goal viability. It also enforces audience scope: a goal that is perfectly valid but belongs to another domain (fitness training, creative writing, general life habits) is declined with an explanation, kept distinct from the "that isn't a goal" rejection.
-* **Conversational Interview Agent** (`agents/interview/`): Synthesizes contextual questions that mirror the user's specific domain rather than canned templates.
-* **Roadmap Architect Agent** (`agents/roadmap/`): Crafts structured milestone phases, tasks, time allocations, and energy classifications tailored to the three core domains (`tech`, `business`, `learning`).
-* **Next Action Arbiter Agent** (`agents/next-action/`): Evaluates uncompleted tasks against current constraints and provides a single recommendation with a tactical momentum tip.
-* **Task Breakdown Agent** (`agents/task-breakdown/`): Breaks down individual bottleneck tasks into progressive subtasks to eliminate startup friction.
-* **Resilience & High Availability Pipeline** (`agents/config.ts`):
-  * **Two-tier Caching**: Process memory (<0.1ms) and Upstash Redis (<15ms) with semantic fingerprint matching across synonymous prompts.
-  * **Model Circuit Breaker** (`lib/modelCircuitBreaker.ts`): Monitors rate limits (429/503) and isolates degraded models into temporary cooldowns.
-  * **Bedrock Cascade with Circuit Breaker**: Primary execution on AWS Bedrock via `@strands-agents/sdk` (`amazon.nova-micro-v1:0`), cascading to alternate Bedrock models (Nova Lite, Claude 3.5 Haiku, LLaMA 3) under rate limiting, backed by an offline heuristic generator that guarantees 100% uptime.
+Each agent is a Pydantic schema, a prompt, and a call to
+`agent(prompt, structured_output_model=...)`. The schema is sent to the model
+rather than merely validated against afterwards, so there is no JSON scraping
+anywhere in the path.
+
+* **Intent Verifier** — instant regex guardrails against spam and prompt
+  injection, then a model call for genuine judgment. Enforces audience scope: a
+  valid goal that belongs to another domain is declined with an explanation,
+  kept distinct from "that isn't a goal".
+* **Interview** — a deterministic state machine with two model calls in it. Pass
+  a session id and the conversational turn is persisted through a Strands
+  session manager.
+* **Roadmap Architect** — milestone phases and tasks, with domain guidance
+  loaded per category from `services/agents/app/skills/`. Streams over SSE.
+* **Task Breakdown** — three micro-steps for a task that feels too heavy to start.
+* **Research** — the one agent that leaves the model's own knowledge. It runs
+  Anthropic's **server-side web search and web fetch** and comes back with the
+  docs, articles and videos for one action. A URL survives only if it came back
+  from a search or was fetched successfully in that request, checked against the
+  response itself — so a link it hands back is a link that resolved. The phase
+  page saves them against the action in `task_resources`. Slow by nature — a
+  minute or two — and the UI says so before it starts.
+* **Next Action Arbiter** — available, but the shipped UI uses the deterministic
+  engine in `lib/nextActionEngine.ts`, which explains its arithmetic.
+* **Resilience** — two-tier result cache (process memory, then Upstash Redis),
+  a model circuit breaker that survives cold starts, timeouts that actually
+  cancel, and fast failure on credential errors rather than a pointless cascade.
+
+Prompt regression tests live in `services/agents/evals/`.
 
 ---
 
@@ -119,7 +131,7 @@ The `/agents` layer is built as a resilient, multi-agent mesh backed by multi-ti
 
 * **Framework**: Next.js 16 (App Router, Server Actions, Route Handlers)
 * **Frontend**: React 19, Tailwind CSS v4, Framer Motion, Lucide Icons
-* **AI Core**: AWS Bedrock Runtime, AWS Strands Agents SDK (`@strands-agents/sdk`)
+* **AI Core**: Python service on the AWS Strands Agents SDK (`strands-agents`), FastAPI, Pydantic — Amazon Bedrock or Bedrock Mantle
 * **Cache & Storage**: Upstash Redis (Semantic & Result caching)
 * **Database**: Neon Serverless PostgreSQL (`@neondatabase/serverless`)
 * **Authentication**: Clerk (`@clerk/nextjs`)
@@ -132,6 +144,7 @@ The `/agents` layer is built as a resilient, multi-agent mesh backed by multi-ti
 ### Prerequisites
 
 * [Node.js](https://nodejs.org/) (v20+ recommended) or [Bun](https://bun.sh/)
+* Python 3.12+ (for the agent service in `services/agents`)
 * Neon PostgreSQL database
 * Clerk account for authentication
 * (Optional for live AI features) AWS Bedrock credentials
@@ -175,9 +188,18 @@ UPSTASH_REDIS_REST_URL="https://...upstash.io"
 UPSTASH_REDIS_REST_TOKEN="..."
 ```
 
-> **Note**: If AI API keys are not provided, the application automatically falls back to its internal **Generative Heuristic Engine**, allowing local development and testing without paid API accounts.
 
-### 3. Run Development Server
+### 3. Prepare the Database
+
+Run the schema migration once after configuring `DATABASE_URL`, and again when
+deploying a version with schema changes:
+
+```bash
+bun run db:migrate
+# or npm run db:migrate
+```
+
+### 4. Run Development Server
 
 ```bash
 bun run dev
