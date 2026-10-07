@@ -10,9 +10,10 @@ export type ResourceKind = 'doc' | 'article' | 'video' | 'repo' | 'course' | 'to
 /**
  * Something external worth opening before starting an action.
  *
- * Every one of these came back from a page the research agent actually loaded
- * in the AgentCore browser — the service drops anything whose host it never
- * visited — so a link here is a link that resolved at least once.
+ * Every one of these came back from a page the research agent actually saw: a
+ * URL survives only if it appeared in a real search result or was fetched
+ * successfully, checked against the response blocks rather than promised by a
+ * prompt. So a link here is a link that resolved at least once.
  */
 export interface TaskResource {
   id: string;
@@ -47,6 +48,29 @@ export interface TaskItem {
   notes?: string;
   /** Links the research agent found and the person kept. */
   resources?: TaskResource[];
+}
+
+/**
+ * A group of milestones — the top level of the plan.
+ *
+ * Added above `Milestone` when the canvas became a drill-in: a roadmap of
+ * twenty milestones is not something a person reads, and the level that makes
+ * it readable is the one that says "foundations, then the product, then ship".
+ *
+ * Optional on the goal, and synthesized when absent — exactly as
+ * `dependencies` is. A goal generated before phases existed opens grouped
+ * sensibly rather than empty, and nothing has to be migrated before the canvas
+ * works. See `effectivePhases` in `lib/phaseGraph.ts`.
+ */
+export interface Phase {
+  id: string;
+  goalId: string;
+  title: string;
+  /** What this stretch of the plan achieves, in one line. */
+  description?: string;
+  order: number;
+  /** The milestones inside it, by id, in the order they are drawn. */
+  milestoneIds: string[];
 }
 
 export interface Milestone {
@@ -96,9 +120,12 @@ export interface Goal {
   color?: string;
   whyStatement?: string;
   milestones: Milestone[];
-  /** Phase-to-phase gates. A goal that predates the canvas has none stored, and
-      reading one synthesizes the linear chain from `milestone.order`, so it
-      opens exactly as it always did. */
+  /** The grouping above milestones. Absent on a goal generated before phases
+      existed; `effectivePhases` synthesizes one in that case. */
+  phases?: Phase[];
+  /** Milestone-to-milestone gates. A goal that predates the canvas has none
+      stored, and reading one synthesizes the linear chain from
+      `milestone.order`, so it opens exactly as it always did. */
   dependencies?: PhaseDependency[];
   isArchived?: boolean;
   /** Aggregate used for goals whose detailed roadmap has not been loaded yet. */

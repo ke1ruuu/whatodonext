@@ -7,223 +7,162 @@ import {
   type ConnectionLineComponentProps,
   type EdgeProps,
 } from '@xyflow/react';
-import rough from 'roughjs';
-import { Lock, X } from 'lucide-react';
+import { Lock, Plus, X } from 'lucide-react';
 import type { FlowGateData } from '@/lib/workflowGraph';
 
 /**
- * The wire between two phases, drawn by hand.
+ * The wire between two phases.
  *
- * The nodes went crisp; the wires did not. A ruled 1px connector would make
- * this canvas indistinguishable from every other node editor, and the drawn
- * line is the one place the roadmap still reads as something sketched out
- * rather than generated.
- */
-const generator = rough.generator();
-
-/**
- * Hand-drawn paths, cached.
+ * It used to be drawn with rough.js, and DESIGN.md pinned that as the one place
+ * the roadmap still read as something sketched rather than generated. It was
+ * carrying too much: at a hundred-odd wires the wobble was most of why the
+ * canvas felt chaotic, and the pencil's character was being spent on lines that
+ * said nothing. The frames took over the job of saying what belongs to what,
+ * and the wires that survived — two to eight of them, one per gate — are the
+ * load-bearing ones. Those are drawn crisply, because a gate is a fact about
+ * the plan and a fact should not wobble.
  *
- * Regenerating the wobble every frame makes a dragged node trail a shimmering
- * wire, and rough.js is not cheap enough to run per frame per edge anyway.
- * Endpoints are quantized to a 4px grid so a slow drag reuses entries instead
- * of minting one per pixel, and the map is capped — the old cache keyed on raw
- * coordinates and grew without bound the moment nodes could move.
+ * Uniform stroke, rounded corners, one small arrowhead, circular ports. The
+ * register is a node editor's, and the character moved to where it belongs:
+ * the frames, the type, and the one authored moment when a constraint changes
+ * which steps are live.
  */
-const CACHE_LIMIT = 400;
-const pathCache = new Map<string, string>();
-
-function cached(key: string, build: () => string): string {
-  const hit = pathCache.get(key);
-  if (hit) return hit;
-  const value = build();
-  // Cheapest sound eviction: drop the whole map rather than track recency.
-  // It refills from the visible edges within a frame or two.
-  if (pathCache.size >= CACHE_LIMIT) pathCache.clear();
-  pathCache.set(key, value);
-  return value;
-}
-
-const q = (n: number) => Math.round(n / 4) * 4;
 
 /* ---- the path a wire takes between two ports ----
  *
- * Forward wires arc. The old forward case was a single cubic with both control
- * arms horizontal, which is a fine curve for two ports at different heights and
- * a dead straight line for two at the same height — and the generated roadmap
- * lays its phases out in a row, so the whole opening journey was drawn with a
- * ruler. The arc below is the fix: the wire leaves its phase horizontally,
- * rises through an apex in the gutter, and comes back down to arrive
- * horizontally, so the roadmap reads as a route someone traced rather than a
- * bus running between pins.
+ * Written in flow space: `u` runs along the direction the roadmap flows and `v`
+ * across it, and `P` puts a point back into screen coordinates. The roadmap
+ * runs top to bottom, and expressing the geometry on an abstract axis is what
+ * lets that be one constant rather than a rewrite.
  *
- * Backwards is the case that cannot arc. Work leaves a phase on the right and
- * enters the next on the left, so when the layout wraps to a new band the
- * target sits below *and* to the left of its source. Bowing that swings the
- * curve a couple of hundred pixels past the right edge of the drawing and cuts
- * it across every card in between.
+ * A forward wire leaves its frame along the flow, eases across, and arrives
+ * along the flow — so the arrowhead always points the way the plan goes, and
+ * two frames offset from each other are joined by one smooth S rather than a
+ * diagonal.
  *
- * So a backwards wire is routed instead — out of the source, down into the
- * gutter between the bands, along it, and up into the target — on generous
- * corner radii, so the turns still read as curves rather than as plumbing.
+ * Backwards is the case that cannot ease. A target *behind* its source has to
+ * double back, and a bezier asked to do that loops through the frames in
+ * between. It routes instead — out, across a lane beside the row, and back in
+ * — on generous corner radii, so the turns read as a detour rather than as
+ * plumbing.
  */
 
 /**
- * How far a forward wire lifts off the straight line between its ports.
+ * The chain flows left to right.
  *
- * Negative is up, into the band gap above the row, which the layout leaves free
- * by construction. Down is where a phase hangs its sub-graph once a task is
- * broken down, and an arc that sagged into that space would cross the steps.
- *
- * A wire that already climbs or drops between two stacked phases is curved by
- * its own geometry; piling a full arc on top of that swings it into the cards
- * it passes, so the lift relaxes as the drop grows.
+ * This is one constant because the geometry below is written in flow space
+ * rather than in screen coordinates — `u` along the flow, `v` across it. The
+ * canvas has now run left-to-right, then top-to-bottom, and back again, and
+ * each change cost this line rather than a re-tuning of every control arm.
  */
-function bowFor(dx: number, dy: number): number {
-  const slack = 1 - Math.min(Math.abs(dy) / 240, 0.72);
-  return -Math.min(dx * 0.28, 52) * slack;
+const VERTICAL = false;
+
+/** Screen coordinates to flow space. */
+function toFlow(x: number, y: number): [number, number] {
+  return VERTICAL ? [y, x] : [x, y];
+}
+
+/** One point, flow space to the two numbers an SVG path wants. */
+function P(u: number, v: number): string {
+  return VERTICAL ? `${v} ${u}` : `${u} ${v}`;
 }
 
 /**
- * Where the wire's label belongs.
+ * How far the control arms reach along the flow.
  *
- * On a forward wire that is the apex of the arc — the midpoint is the chord,
- * and a badge placed there sits off the line it belongs to. A rerouted wire
- * runs along a lane well below its midpoint, so it reports the lane instead.
+ * Proportional to the gap, so a short hop stays taut and a long one still eases
+ * rather than running straight and then turning a corner at the port. Capped,
+ * because past a point more arm only makes the wire bulge.
  */
+function armFor(du: number): number {
+  return Math.max(Math.min(Math.abs(du) * 0.5, 96), 24);
+}
+
+/**
+ * The lane a doubled-back wire runs along.
+ *
+ * Beside the target rather than midway between the ports: midway lands inside
+ * whichever frame sits between them, and the wire would saw through it.
+ */
+function laneFor(sv: number, tv: number): number {
+  const beside = tv - 120;
+  return beside > sv + 40 ? beside : (sv + tv) / 2;
+}
+
+/** Where the wire's badge belongs — on the line, not on the chord. */
 export function wireLabelPoint(
   sx: number,
   sy: number,
   tx: number,
   ty: number
 ): { x: number; y: number } {
-  if (tx >= sx) {
-    return {
-      x: (sx + tx) / 2,
-      y: (sy + ty) / 2 + bowFor(tx - sx, ty - sy),
-    };
-  }
-  return { x: (sx + tx) / 2, y: laneFor(sy, ty) };
-}
-
-function laneFor(sy: number, ty: number): number {
-  const above = ty - 100;
-  return above > sy + 40 ? above : (sy + ty) / 2;
+  const [su, sv] = toFlow(sx, sy);
+  const [tu, tv] = toFlow(tx, ty);
+  const u = (su + tu) / 2;
+  const v = tu >= su ? (sv + tv) / 2 : laneFor(sv, tv);
+  return VERTICAL ? { x: v, y: u } : { x: u, y: v };
 }
 
 function curve(sx: number, sy: number, tx: number, ty: number): string {
-  if (tx >= sx) {
-    const dx = tx - sx;
-    const dy = ty - sy;
-    /* Two cubics meeting at the apex rather than one across the whole span.
-       A single cubic can only bow by tilting its control arms, which tilts the
-       ends with them — and the arrowhead is drawn as two strokes on the
-       assumption that the wire arrives along +x. Splitting at the apex keeps
-       every tangent horizontal: at the source, at the top of the arc, and at
-       the head. */
-    const mx = (sx + tx) / 2;
-    const my = (sy + ty) / 2 + bowFor(dx, dy);
-    // Long enough to leave the card cleanly, short enough not to overshoot the
-    // apex on a tight span.
-    const arm = Math.max(dx * 0.22, 26);
-    const crest = Math.max(dx * 0.2, 24);
+  const [su, sv] = toFlow(sx, sy);
+  const [tu, tv] = toFlow(tx, ty);
+
+  if (tu >= su) {
+    /* One cubic with both arms along the flow. Every tangent is parallel to
+       the flow — at the source and at the head — which is what lets the
+       arrowhead be drawn as a fixed shape pointing along +u. */
+    const arm = armFor(tu - su);
     return [
-      `M ${sx} ${sy}`,
-      `C ${sx + arm} ${sy}, ${mx - crest} ${my}, ${mx} ${my}`,
-      `C ${mx + crest} ${my}, ${tx - arm} ${ty}, ${tx} ${ty}`,
+      `M ${P(su, sv)}`,
+      `C ${P(su + arm, sv)}, ${P(tu - arm, tv)}, ${P(tu, tv)}`,
     ].join(' ');
   }
 
-  // Far enough clear of both cards to turn without clipping their corners.
-  const out = 44;
-  /* The lane runs just above the target rather than midway between the two
-     ports. Midway was the gutter between bands only while every phase was a
-     lone card — once a phase can carry a sub-graph the upper band grows
-     downward and the midpoint lands inside it, so the wrap-around wire sawed
-     straight through the steps. The strip immediately above the target row is
-     the band gap, and is free by construction. */
-  const lane = laneFor(sy, ty);
-  /* 44 is the ceiling the geometry allows: a backwards wire's horizontal run
-     is at least 2 × `out` long, so a radius up to half of that can never
-     invert the corners. Bigger radii turn the two elbows into quarter-arcs,
-     which is what keeps a wrapped wire in the same hand as the arcs above it. */
-  const r = Math.min(44, Math.abs(lane - sy) / 2 || 44);
+  // Far enough clear of both frames to turn without clipping their corners.
+  const out = 40;
+  const lane = laneFor(sv, tv);
+  /* Half the shortest run the detour can have, so a radius can never invert a
+     corner however tight the two ports are. */
+  const r = Math.max(
+    Math.min(20, Math.abs(lane - sv) / 2, Math.abs(tu - su) / 2 + out),
+    0
+  );
+  const outward = Math.sign(lane - sv) || 1;
+  const inward = Math.sign(tv - lane) || 1;
 
   return [
-    `M ${sx} ${sy}`,
-    `C ${sx + out} ${sy}, ${sx + out} ${sy}, ${sx + out} ${sy + Math.sign(lane - sy) * r}`,
-    `L ${sx + out} ${lane - Math.sign(lane - sy) * r}`,
-    `Q ${sx + out} ${lane}, ${sx + out - r} ${lane}`,
-    `L ${tx - out + r} ${lane}`,
-    `Q ${tx - out} ${lane}, ${tx - out} ${lane + Math.sign(ty - lane) * r}`,
-    `L ${tx - out} ${ty - Math.sign(ty - lane) * r}`,
-    `C ${tx - out} ${ty}, ${tx - out} ${ty}, ${tx} ${ty}`,
+    `M ${P(su, sv)}`,
+    `L ${P(su + out - r, sv)}`,
+    `Q ${P(su + out, sv)}, ${P(su + out, sv + outward * r)}`,
+    `L ${P(su + out, lane - outward * r)}`,
+    `Q ${P(su + out, lane)}, ${P(su + out - r, lane)}`,
+    `L ${P(tu - out + r, lane)}`,
+    `Q ${P(tu - out, lane)}, ${P(tu - out, lane + inward * r)}`,
+    `L ${P(tu - out, tv - inward * r)}`,
+    `Q ${P(tu - out, tv)}, ${P(tu - out + r, tv)}`,
+    `L ${P(tu, tv)}`,
   ].join(' ');
-}
-
-/** The pencil version of that curve, plus its arrowhead. */
-function handWire(
-  sx: number,
-  sy: number,
-  tx: number,
-  ty: number,
-  open: boolean,
-  seed: number
-): string {
-  const key = `${q(sx)},${q(sy)},${q(tx)},${q(ty)},${open ? 1 : 0},${seed}`;
-  return cached(key, () => {
-    const drawable = generator.path(curve(sx, sy, tx, ty), {
-      seed,
-      roughness: 0.9,
-      bowing: 1.1,
-      strokeWidth: 1.5,
-      // A closed gate is dashed. It is the same distinction a locked node
-      // makes, so the wire and the box agree without a legend.
-      strokeLineDash: open ? undefined : [8, 7],
-    });
-    return generator
-      .toPaths(drawable)
-      .map((p) => p.d)
-      .join(' ');
-  });
 }
 
 /**
  * The arrowhead.
  *
- * Drawn as two strokes rather than an SVG marker: a marker inherits none of the
- * roughness and would put a machined triangle at the end of a sketched line.
- * The curve always arrives horizontally — both control arms are horizontal — so
- * the head always points along +x.
+ * Drawn rather than left to an SVG marker, because a marker inherits the
+ * stroke's dash — and a closed gate is dashed, which would have chopped the
+ * head into fragments. The curve always arrives along the flow, so the shape
+ * is fixed and only its origin moves.
  */
-function handArrow(tx: number, ty: number, seed: number): string {
-  const key = `arrow:${q(tx)},${q(ty)},${seed}`;
-  return cached(key, () => {
-    const size = 7;
-    const parts = [
-      generator.line(tx - size, ty - size * 0.62, tx, ty, {
-        seed,
-        roughness: 0.7,
-        strokeWidth: 1.5,
-      }),
-      generator.line(tx - size, ty + size * 0.62, tx, ty, {
-        seed: seed + 1,
-        roughness: 0.7,
-        strokeWidth: 1.5,
-      }),
-    ];
-    return parts
-      .flatMap((d) => generator.toPaths(d))
-      .map((p) => p.d)
-      .join(' ');
-  });
-}
-
-/** Stable per-edge seed, so a wire's character belongs to the wire. */
-function seedFor(id: string): number {
-  let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
-  return Math.abs(h) % 2048;
+function arrowPath(tx: number, ty: number): string {
+  const [tu, tv] = toFlow(tx, ty);
+  const size = 6.5;
+  const spread = 4.4;
+  const pt = (u: number, v: number) => P(u, v);
+  return [
+    `M ${pt(tu, tv)}`,
+    `L ${pt(tu - size, tv - spread)}`,
+    `L ${pt(tu - size, tv + spread)}`,
+    'Z',
+  ].join(' ');
 }
 
 interface GateEdgeProps extends EdgeProps {
@@ -232,6 +171,8 @@ interface GateEdgeProps extends EdgeProps {
 
 export const GateEdge: React.FC<GateEdgeProps> = ({
   id,
+  source,
+  target,
   sourceX,
   sourceY,
   targetX,
@@ -244,10 +185,12 @@ export const GateEdge: React.FC<GateEdgeProps> = ({
   const open = data?.open ?? true;
   const remaining = data?.remaining ?? 0;
   const generated = data?.generated ?? false;
-  const seed = seedFor(id);
+  /* An order edge carries the generator's suggested sequence and nothing else.
+     It blocks nothing, so it gets no "n to go" badge, no cut and no insert —
+     the way to change it is to drag a node past its neighbour. */
+  const gate = (data?.kind ?? 'gate') === 'gate';
 
-  const d = handWire(sourceX, sourceY, targetX, targetY, open, seed);
-  const arrow = handArrow(targetX, targetY, seed);
+  const d = curve(sourceX, sourceY, targetX, targetY);
   const { x: midX, y: midY } = wireLabelPoint(sourceX, sourceY, targetX, targetY);
   const armed = hovered || selected;
 
@@ -256,21 +199,21 @@ export const GateEdge: React.FC<GateEdgeProps> = ({
       className="rc-gate"
       data-open={open ? 'true' : 'false'}
       data-armed={armed ? 'true' : 'false'}
-      data-kind={generated ? 'core' : 'added'}
+      data-kind={gate ? (generated ? 'core' : 'added') : 'order'}
       data-route={data?.route ?? 'none'}
       onPointerEnter={() => setHovered(true)}
       onPointerLeave={() => setHovered(false)}
     >
-      {/* The line you can actually hit. A 1.5px pencil stroke is not a pointer
-          target, so a fat transparent copy of the same curve carries the
-          hover and the click. */}
+      {/* The line you can actually hit. A 1.5px stroke is not a pointer target,
+          so a fat transparent copy of the same path carries the hover and the
+          click. */}
       <path
         className="rc-wire-hit"
-        d={curve(sourceX, sourceY, targetX, targetY)}
+        d={d}
         strokeWidth={interactionWidth ?? 22}
       />
       <BaseEdge id={id} path={d} className="rc-wire" />
-      <path className="rc-wire rc-wire-arrow" d={arrow} />
+      <path className="rc-wire-arrow" d={arrowPath(targetX, targetY)} />
 
       <EdgeLabelRenderer>
         <div
@@ -284,41 +227,68 @@ export const GateEdge: React.FC<GateEdgeProps> = ({
           onPointerEnter={() => setHovered(true)}
           onPointerLeave={() => setHovered(false)}
         >
-          {armed ? (
-            generated ? (
-              /* The generated chain is the roadmap. Hovering it shows why it
-                 has no cut rather than showing a cut that would refuse. */
-              <span className="rc-gate-lock" title="Part of the generated roadmap">
-                <Lock className="h-3 w-3" aria-hidden />
-                <span className="sr-only">
-                  This link is part of the generated roadmap and cannot be removed
-                </span>
-              </span>
-            ) : (
+          {armed && gate ? (
+            <span className="rc-gate-acts">
+              {/* Insert a phase between these two.
+
+                  Borrowed from n8n, where hovering a connection offers to drop
+                  a node into it, and it lands here because the gesture and the
+                  meaning already matched: this wire *is* the place a phase
+                  would go. It retires a branch action that existed only in a
+                  context menu, which is to say only for people who thought to
+                  right-click. */}
               <button
                 type="button"
-                className="rc-gate-cut"
-                // The delete is dispatched rather than called through a prop:
-                // React Flow instantiates edge components itself, so there is no
-                // parent in this tree to hand a callback down.
+                className="rc-gate-act"
                 onClick={(event) => {
                   event.stopPropagation();
                   event.currentTarget.dispatchEvent(
-                    new CustomEvent('rc:cut-gate', { detail: { id }, bubbles: true })
+                    new CustomEvent('rc:insert-phase', {
+                      detail: { fromId: source, toId: target },
+                      bubbles: true,
+                    })
                   );
                 }}
-                title="Remove this connection"
+                title="Add a phase between these"
               >
-                <X className="h-3 w-3" aria-hidden />
-                <span className="sr-only">Remove this connection</span>
+                <Plus className="h-3 w-3" aria-hidden />
+                <span className="sr-only">Add a phase between these two</span>
               </button>
-            )
+
+              {generated ? (
+                /* The generated chain is the roadmap. Hovering it shows why it
+                   has no cut rather than showing a cut that would refuse. */
+                <span className="rc-gate-lock" title="Part of the generated roadmap">
+                  <Lock className="h-3 w-3" aria-hidden />
+                  <span className="sr-only">
+                    This link is part of the generated roadmap and cannot be removed
+                  </span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="rc-gate-act rc-gate-cut"
+                  // Dispatched rather than called through a prop: React Flow
+                  // instantiates edge components itself, so there is no parent
+                  // in this tree to hand a callback down.
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    event.currentTarget.dispatchEvent(
+                      new CustomEvent('rc:cut-gate', { detail: { id }, bubbles: true })
+                    );
+                  }}
+                  title="Remove this connection"
+                >
+                  <X className="h-3 w-3" aria-hidden />
+                  <span className="sr-only">Remove this connection</span>
+                </button>
+              )}
+            </span>
           ) : (
+            gate &&
             !open &&
             remaining > 0 && (
-              <span className="rc-wire-badge">
-                {remaining} to go
-              </span>
+              <span className="rc-wire-badge">{remaining} to go</span>
             )
           )}
         </div>
@@ -330,8 +300,8 @@ export const GateEdge: React.FC<GateEdgeProps> = ({
 /**
  * The wire that follows the pointer mid-drag.
  *
- * Same pencil, no arrowhead and no cache — this one is redrawn every frame by
- * definition, and caching a path that never repeats only fills the map.
+ * Same geometry, no arrowhead — the end is under the cursor and a head there
+ * fights the pointer for the same few pixels.
  */
 export const GateConnectionLine: React.FC<ConnectionLineComponentProps> = ({
   fromX,
@@ -339,47 +309,9 @@ export const GateConnectionLine: React.FC<ConnectionLineComponentProps> = ({
   toX,
   toY,
   connectionStatus,
-}) => {
-  const drawable = generator.path(curve(fromX, fromY, toX, toY), {
-    seed: 7,
-    roughness: 0.9,
-    bowing: 1.1,
-    strokeWidth: 1.5,
-  });
-  const d = generator
-    .toPaths(drawable)
-    .map((p) => p.d)
-    .join(' ');
-
-  return (
-    <g className="rc-connecting" data-status={connectionStatus ?? 'default'}>
-      <path d={d} fill="none" />
-      <circle cx={toX} cy={toY} r={3.5} />
-    </g>
-  );
-};
-
-/**
- * The line joining a step to its task, and a task to its phase.
- *
- * Deliberately plain: no pencil, no arrowhead, no label. These are containment,
- * not sequence — "this belongs to that" — and drawing them with the same wobble
- * as a gate would make the sub-graph compete with the roadmap it hangs from.
- *
- * The one thing they do carry is the route, because under a constraint the line
- * from a task down to the step that suits you is the way through it.
- */
-export const DetailEdge: React.FC<EdgeProps & { data?: FlowGateData }> = ({
-  sourceX,
-  sourceY,
-  targetX,
-  targetY,
-  data,
-}) => {
-  const midY = (sourceY + targetY) / 2;
-  const d = `M ${sourceX} ${sourceY} C ${sourceX} ${midY}, ${targetX} ${midY}, ${targetX} ${targetY}`;
-  /* Containment is still not sequence — but which step a constraint leaves you
-     on *is* the descent through this task, so the wire to it says so while the
-     wires to the others step back. */
-  return <path className="rc-detail-wire" data-route={data?.route ?? 'none'} d={d} />;
-};
+}) => (
+  <g className="rc-connecting" data-status={connectionStatus ?? 'default'}>
+    <path d={curve(fromX, fromY, toX, toY)} fill="none" />
+    <circle cx={toX} cy={toY} r={3.5} />
+  </g>
+);

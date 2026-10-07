@@ -482,21 +482,28 @@ export interface FlowPhaseData extends Record<string, unknown> {
    * on a node that was already lit and would otherwise never re-render.
    */
   routeKey: string;
-  /** This phase's actions are drawn beneath it. */
-  open: boolean;
+  /**
+   * How much of the frame the title bar takes, so the frame can draw its own
+   * divider at the exact line the action grid starts below.
+   */
+  headHeight: number;
 }
 
 /**
  * What the canvas has been asked to show the inside of.
  *
- * Every task arrives from the generator already broken into micro-steps, so
- * "has a breakdown" no longer says anything about what deserves a node — a
- * six-phase roadmap is two dozen tasks and seventy-odd steps, and drawing them
- * all is a hundred nodes nobody can read. Depth is opened one card at a time
- * instead, and this is the record of which.
+ * A phase always shows its full list of actions — that is what makes the whole
+ * roadmap legible from the first frame, and it is what the frame exists to
+ * hold. Only the micro-steps are opened one card at a time: every task arrives
+ * from the generator already broken into two to eight of them, so drawing them
+ * all is a hundred-odd nodes nobody reads. A folded action states its depth in
+ * words instead.
+ *
+ * `phases` is retained because the intake canvas and the roadmap sheet share
+ * this projection and a phase can still be emptied out by a caller.
  */
 export interface CanvasExpansion {
-  /** Phases whose actions are drawn beneath them. */
+  /** Phases whose actions are drawn. Every phase, in the workspace. */
   phases: ReadonlySet<string>;
   /** Tasks whose micro-steps are drawn beneath them. */
   tasks: ReadonlySet<string>;
@@ -524,6 +531,18 @@ export interface FlowTaskData extends Record<string, unknown> {
    */
   open?: boolean;
   /**
+   * The promoted step's own title, shown on the action while its steps are
+   * folded away. This is how there is still exactly one `Now` on the sheet
+   * when the thing carrying it has no node of its own.
+   */
+  nowTitle?: string;
+  /**
+   * Unfinished steps inside this action that suit the constraint, or absent
+   * when no constraint is set. A folded action has to be able to say what a
+   * constraint did to its contents without being unfolded to show it.
+   */
+  fitCount?: number;
+  /**
    * A step the constraint has ruled out, drawn stepped off the through line.
    *
    * This is what makes a task a fork rather than a list. Its steps carry
@@ -537,6 +556,15 @@ export interface FlowTaskData extends Record<string, unknown> {
 export interface FlowNode {
   id: string;
   type: 'phase' | 'task';
+  /**
+   * The frame this node lives inside.
+   *
+   * React Flow resolves a child's `position` against its parent's, so an
+   * action carries frame-relative coordinates and a dragged frame takes its
+   * contents with it without any of them being recomputed. Parents must be
+   * listed before their children or the child is placed against nothing.
+   */
+  parentId?: string;
   position: { x: number; y: number };
   data: FlowPhaseData | FlowTaskData;
   draggable: boolean;
@@ -556,6 +584,8 @@ export interface FlowNode {
 }
 
 export interface FlowGateData extends Record<string, unknown> {
+  /** A real dependency, or the generator's suggested order. */
+  kind?: 'gate' | 'order';
   open: boolean;
   remaining: number;
   /** Part of the agent's chain, so it is drawn as fixed and cannot be cut. */
@@ -578,58 +608,96 @@ export interface FlowEdge {
   data: FlowGateData;
 }
 
-export const NODE_W = 268;
-export const NODE_H = 104;
-/** A detailed task, drawn below its phase. */
-export const TASK_W = 226;
-export const TASK_H = 62;
-export const STEP_W = 198;
-export const STEP_H = 52;
-const TASK_GAP_Y = 46;
-const STEP_GAP_Y = 12;
+/* ---- the frame, and what lives inside it -------------------------------
+ *
+ * A phase is a frame, not a card with wires radiating out of it.
+ *
+ * The reason is in the generator, not in taste: `services/agents/app/domain.py`
+ * makes every task in phase N depend on *all* of phase N-1 and on nothing
+ * inside its own phase. The actions of a phase are siblings. So the hundred-odd
+ * lines that used to run from a phase card to each of its actions carried no
+ * information at all — every one of them said "this belongs to that", which is
+ * exactly what putting them inside a frame says, without drawing anything.
+ *
+ * Dropping them takes a real goal from 119 wires to the six that mean
+ * something: the gates between phases, which carry open/closed, generated/
+ * yours, and on-route/off-route.
+ *
+ * Siblinghood also decides the arrangement inside. A single row of actions
+ * would imply an order that does not exist, and eight of them would make a
+ * frame two thousand pixels wide. They wrap into a grid instead — truthful
+ * about having no sequence, and roughly square whatever the count.
+ */
+
+/** The frame. Width is a function of how many columns its actions need. */
+export const FRAME_PAD_X = 16;
+export const FRAME_PAD_BOTTOM = 16;
+/** The title bar: phase name, meter, and the gate's own port sits on it. */
+export const FRAME_HEAD_H = 62;
+/** The frame holding the promoted action gives its `Now` line a row of its own. */
+export const FRAME_HEAD_H_CURRENT = 84;
+
+/** An action card, inside the frame. */
+export const TASK_W = 248;
+export const TASK_H = 74;
+/** A micro-step, drawn under its action only once that action is opened. */
+export const STEP_W = 216;
+export const STEP_H = 50;
+
+const TASK_GAP_X = 14;
+const TASK_GAP_Y = 14;
+/** From an action down to the first of its steps. */
+const STEP_LEAD_Y = 16;
+const STEP_GAP_Y = 8;
 /**
  * How far a ruled-out step steps off the through line.
  *
- * The live step stays centred under its task, so task → step reads as one
- * continuous descent. A folded one shifts left by this much, which is enough
- * that the wire to it visibly leaves the line and not so much that it collides
- * with the neighbouring column.
+ * The live steps hold the column under their action, so action → step reads as
+ * one clean descent. A folded one shifts left by this much — enough that the
+ * wire to it visibly leaves the line, not so much that it escapes the frame.
  */
-const FOLD_X = 62;
-/** The phase holding the promoted task shows one extra line for it. */
-export const NODE_H_CURRENT = 146;
-const GAP_X = 112;
-const GAP_Y = 36;
-const GAP_BAND = 84;
+const FOLD_X = 34;
+
 /**
- * Columns before the layout wraps to a new band.
+ * Columns of actions inside a frame.
  *
- * The generator emits a straight chain, and a straight chain laid out purely
- * by depth is one row six columns wide — 2300px of drawing that fits a 1440px
- * window only by zooming until the titles stop being readable. Four is what
- * fits a laptop at 1:1 with the inspector open.
+ * Three is the widest that keeps a frame narrower than a laptop viewport at
+ * 1:1 with the inspector open, and it squares up the common cases: four
+ * actions become 3+1, six become 3+3, eight become 3+3+2. Below four there is
+ * nothing to wrap and the frame is simply as wide as it needs to be.
  */
-const PER_BAND = 4;
+const MAX_COLS = 3;
+
+/* ---- between frames ---- */
+/** Between sibling phases in the same row — two ways forward, side by side. */
+const GAP_X = 72;
+/** Between one row of phases and the next. Room for the gate to breathe. */
+const GAP_Y = 96;
+
+/** How many columns this phase's actions occupy. */
+function colsFor(count: number): number {
+  return Math.min(count, MAX_COLS) || 1;
+}
+
+/** Where an action sits inside its frame, in frame-relative coordinates. */
+function taskSlot(index: number, cols: number): { x: number; y: number } {
+  return {
+    x: FRAME_PAD_X + (index % cols) * (TASK_W + TASK_GAP_X),
+    y: Math.floor(index / cols) * (TASK_H + TASK_GAP_Y),
+  };
+}
 
 /** Stable id for the wire between two phases, both directions distinct. */
 export function gateEdgeId(fromId: string, toId: string): string {
   return `gate-${fromId}-${toId}`;
 }
 
-function nodeHeight(isCurrentPhase: boolean): number {
-  return isCurrentPhase ? NODE_H_CURRENT : NODE_H;
+function headHeight(isCurrentPhase: boolean): number {
+  return isCurrentPhase ? FRAME_HEAD_H_CURRENT : FRAME_HEAD_H;
 }
 
-/**
- * How much vertical room a phase actually occupies.
- *
- * Its card, plus whatever has been unfolded beneath it. The layout has to
- * reserve this or the next band lands on top of the steps — the sub-graph is
- * drawn relative to its phase and is invisible to a layout that only measures
- * cards.
- */
-function openTasks(phase: GraphPhase, open: CanvasExpansion): TaskItem[] {
-  if (!open.phases.has(phase.milestone.id)) return [];
+/** The actions inside a frame. A phase always shows its full list. */
+function openTasks(phase: GraphPhase): TaskItem[] {
   return phase.milestone.tasks || [];
 }
 
@@ -637,82 +705,169 @@ function drawnSteps(task: TaskItem, open: CanvasExpansion): TaskItem[] {
   return open.tasks.has(task.id) ? task.subtasks ?? [] : [];
 }
 
-function footprintHeight(phase: GraphPhase, open: CanvasExpansion): number {
-  const own = nodeHeight(phase.nodes.some((n) => n.state === 'current'));
-  const tasks = openTasks(phase, open);
-  if (!tasks.length) return own;
-
-  // Each run is one task node plus any steps unfolded under it; runs follow
-  // one another down the column.
-  const runs = tasks.reduce(
-    (sum, t) =>
-      sum +
+/**
+ * How much room one grid row of actions needs.
+ *
+ * The tallest opened action in the row decides it, because a row of cards with
+ * one of them unfolded has to clear the deepest of them — the steps drop
+ * straight down inside the frame rather than pushing their neighbours aside.
+ */
+function gridRowHeight(row: TaskItem[], open: CanvasExpansion): number {
+  return row.reduce((tallest, task) => {
+    const steps = drawnSteps(task, open);
+    const own =
       TASK_H +
-      STEP_GAP_Y +
-      drawnSteps(t, open).length * (STEP_H + STEP_GAP_Y),
+      (steps.length
+        ? STEP_LEAD_Y + steps.length * STEP_H + (steps.length - 1) * STEP_GAP_Y
+        : 0);
+    return Math.max(tallest, own);
+  }, TASK_H);
+}
+
+/** The grid of actions, split into rows of at most `MAX_COLS`. */
+function gridRows(tasks: TaskItem[]): TaskItem[][] {
+  const cols = colsFor(tasks.length);
+  const rows: TaskItem[][] = [];
+  for (let i = 0; i < tasks.length; i += cols) rows.push(tasks.slice(i, i + cols));
+  return rows;
+}
+
+/** Frame width: the title bar's minimum, or whatever the grid needs. */
+function frameWidth(phase: GraphPhase): number {
+  const cols = colsFor(openTasks(phase).length);
+  return FRAME_PAD_X * 2 + cols * TASK_W + (cols - 1) * TASK_GAP_X;
+}
+
+/**
+ * Frame height: the title bar, plus every grid row, plus the bottom padding.
+ *
+ * Computed rather than measured. React Flow paints a node hidden until it has
+ * measured it, and a frame that arrives with no size collapses to nothing on
+ * the first paint and snaps open on the second — which is visible, and on a
+ * six-frame roadmap looks like the page is broken.
+ */
+function frameHeight(phase: GraphPhase, open: CanvasExpansion): number {
+  const head = headHeight(phase.nodes.some((n) => n.state === 'current'));
+  const tasks = openTasks(phase);
+  if (!tasks.length) return head + FRAME_PAD_BOTTOM;
+  const rows = gridRows(tasks);
+  const body = rows.reduce(
+    (sum, row, i) => sum + gridRowHeight(row, open) + (i ? TASK_GAP_Y : 0),
     0
   );
-  return own + TASK_GAP_Y + runs;
+  return head + body + FRAME_PAD_BOTTOM;
 }
 
 /**
  * Auto-layout for phases nobody has moved yet.
  *
- * Laid out in columns by depth, which is what a left-to-right dependency graph
- * wants — everything in column 2 waits on something in column 1, and parallel
- * branches stack in the same column instead of pretending to be sequential.
- * The old serpentine could not express that: it assumed one chain and wrapped
- * it, so two phases that genuinely run at once were drawn one after the other.
+ * Rows by depth, top to bottom. Everything in row N waits on something in row
+ * N-1, and phases that are equally next share a row rather than being stacked
+ * into a false sequence — which is what makes a branch look like a branch: one
+ * frame above, two side by side beneath it.
  *
- * A phase carrying `canvasX`/`canvasY` skips all of this. Its neighbours still
- * lay out around the gap it left rather than closing over it, so dragging one
- * node does not shuffle the rest of the drawing.
+ * Rows are as tall as their tallest frame, so opening an action pushes the
+ * rest of the roadmap down rather than letting the next row land on top of the
+ * steps. Each row is centred on the same axis, so a chain with no branches
+ * reads as a straight spine and a fork visibly splits off it.
  */
 function autoLayout(
   phases: GraphPhase[],
   open: CanvasExpansion
 ): Map<string, { x: number; y: number }> {
-  const columns = new Map<number, GraphPhase[]>();
+  const rows = new Map<number, GraphPhase[]>();
   for (const phase of phases) {
-    if (!columns.has(phase.depth)) columns.set(phase.depth, []);
-    columns.get(phase.depth)!.push(phase);
-  }
-
-  const stackHeight = (column: GraphPhase[]) =>
-    column.reduce((sum, p, i) => sum + footprintHeight(p, open) + (i ? GAP_Y : 0), 0);
-
-  // Each band is as tall as its deepest column, so bands never overlap however
-  // many phases share a depth.
-  const bandHeights = new Map<number, number>();
-  for (const [depth, column] of columns) {
-    const band = Math.floor(depth / PER_BAND);
-    bandHeights.set(
-      band,
-      Math.max(bandHeights.get(band) ?? 0, stackHeight(column))
-    );
-  }
-
-  const bandTop = new Map<number, number>();
-  let cursor = 0;
-  for (const band of [...bandHeights.keys()].sort((a, b) => a - b)) {
-    bandTop.set(band, cursor);
-    cursor += bandHeights.get(band)! + GAP_BAND;
+    if (!rows.has(phase.depth)) rows.set(phase.depth, []);
+    rows.get(phase.depth)!.push(phase);
   }
 
   const placed = new Map<string, { x: number; y: number }>();
-  for (const [depth, column] of columns) {
-    const band = Math.floor(depth / PER_BAND);
-    const col = depth % PER_BAND;
-    // Top-aligned rather than centred. Once a phase can carry a sub-graph its
-    // column height varies wildly, and centring pushed the phase cards of
-    // neighbouring columns out of line with each other — the top row of the
-    // drawing stopped reading as a row.
-    let y = bandTop.get(band) ?? 0;
-    for (const phase of column) {
-      placed.set(phase.milestone.id, { x: col * (NODE_W + GAP_X), y });
-      y += footprintHeight(phase, open) + GAP_Y;
+  let y = 0;
+
+  for (const depth of [...rows.keys()].sort((a, b) => a - b)) {
+    const row = rows.get(depth)!;
+    const widths = row.map((p) => frameWidth(p));
+
+    // Laid out from zero first, then shifted as a unit so the row is centred.
+    const xs: number[] = [];
+    let cursor = 0;
+    for (const width of widths) {
+      xs.push(cursor);
+      cursor += width + GAP_X;
+    }
+    const shift = -(xs[xs.length - 1] + widths[widths.length - 1]) / 2;
+    for (let i = 0; i < row.length; i++) {
+      placed.set(row[i].milestone.id, { x: xs[i] + shift, y });
+    }
+
+    y += Math.max(...row.map((p) => frameHeight(p, open))) + GAP_Y;
+  }
+
+  return placed;
+}
+
+/**
+ * Where each phase actually goes — stored placement, or the auto-layout.
+ *
+ * A phase someone dragged carries `canvasX`/`canvasY` and keeps it. That was
+ * straightforward while a phase was a lone card, and it stopped being so the
+ * moment the roadmap turned top to bottom: every stored coordinate in every
+ * existing goal describes a left-to-right chain, and a card from that chain
+ * now fans its actions across the space the next card is sitting in. The
+ * result is a plan that looks broken through no fault of the person who
+ * arranged it.
+ *
+ * Rather than version-stamping the goal or silently throwing the arrangement
+ * away, the arrangement is checked against the thing it has to do: keep the
+ * phases apart. If the stored placement still does that, it is honoured in
+ * full. If any two phases now collide it is abandoned for the whole goal —
+ * all of it, not the offending pair, because half an arrangement is not one.
+ *
+ * Self-correcting either way. Drag the phases apart under the new layout and
+ * the placement is kept again from the next projection on.
+ */
+function resolvePositions(
+  phases: GraphPhase[],
+  open: CanvasExpansion
+): Map<string, { x: number; y: number }> {
+  const auto = autoLayout(phases, open);
+  const stored = new Map<string, { x: number; y: number }>();
+  for (const phase of phases) {
+    const { canvasX, canvasY } = phase.milestone;
+    if (typeof canvasX === 'number' && typeof canvasY === 'number') {
+      stored.set(phase.milestone.id, { x: canvasX, y: canvasY });
     }
   }
+  if (!stored.size) return auto;
+
+  const boxes = phases.map((phase) => {
+    const at = stored.get(phase.milestone.id) ??
+      auto.get(phase.milestone.id) ?? { x: 0, y: 0 };
+    return {
+      x: at.x,
+      y: at.y,
+      w: frameWidth(phase),
+      h: frameHeight(phase, open),
+    };
+  });
+
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i];
+      const b = boxes[j];
+      if (
+        a.x < b.x + b.w &&
+        b.x < a.x + a.w &&
+        a.y < b.y + b.h &&
+        b.y < a.y + a.h
+      ) {
+        return auto;
+      }
+    }
+  }
+
+  const placed = new Map(auto);
+  for (const [id, at] of stored) placed.set(id, at);
   return placed;
 }
 
@@ -721,7 +876,7 @@ export function toFlowGraph(
   options: { editable?: boolean; expanded?: CanvasExpansion } = {}
 ): { nodes: FlowNode[]; edges: FlowEdge[] } {
   const open = options.expanded ?? NOTHING_OPEN;
-  const auto = autoLayout(graph.phases, open);
+  const placement = resolvePositions(graph.phases, open);
   const editable = options.editable ?? false;
   const { constrained, filters } = graph.route;
   const routeKey = `${filters.maxMinutes ?? 'any'}:${filters.energyLevel ?? 'any'}`;
@@ -736,22 +891,24 @@ export function toFlowGraph(
   ].sort((a, b) => a - b);
   const stopOf = new Map(routeDepths.map((depth, i) => [depth, i]));
 
+  /* Frames first.
+
+     React Flow resolves a child's position against its parent, so a child
+     listed before its parent is placed against nothing and lands at the origin
+     for one frame. The order here is the contract. */
   const nodes: FlowNode[] = graph.phases.map((phase, index) => {
     const isCurrentPhase = phase.nodes.some((n) => n.state === 'current');
-    const height = nodeHeight(isCurrentPhase);
     const { milestone } = phase;
-    const position =
-      typeof milestone.canvasX === 'number' && typeof milestone.canvasY === 'number'
-        ? { x: milestone.canvasX, y: milestone.canvasY }
-        : auto.get(milestone.id) ?? { x: 0, y: 0 };
+    const width = frameWidth(phase);
+    const height = frameHeight(phase, open);
 
     return {
       id: milestone.id,
       type: 'phase' as const,
-      position,
-      width: NODE_W,
+      position: placement.get(milestone.id) ?? { x: 0, y: 0 },
+      width,
       height,
-      measured: { width: NODE_W, height },
+      measured: { width, height },
       data: {
         phase,
         index,
@@ -760,10 +917,10 @@ export function toFlowGraph(
         route: positionOf(phase.onRoute),
         routeStop: stopOf.get(phase.depth) ?? 0,
         routeKey,
-        open: open.phases.has(milestone.id),
+        headHeight: headHeight(isCurrentPhase),
         /* The action, not the container holding it. When the promoted task has
            been broken down this is the step's own title — imperative and
-           self-describing by the generator's contract — so the line the card
+           self-describing by the generator's contract — so the line the frame
            labels `Now` names the same thing focus mode opens. */
         currentTitle: isCurrentPhase
           ? phase.nodes.find((n) => n.state === 'current')?.promotable.title
@@ -785,6 +942,10 @@ export function toFlowGraph(
     graph.phases.filter((p) => p.onRoute).map((p) => p.milestone.id)
   );
 
+  /* The only wires left on the sheet.
+
+     Phase to phase, and nothing else. Everything that used to be drawn between
+     a phase and its contents is said by the frame now. */
   const edges: FlowEdge[] = graph.dependencies
     .filter((d) => live.has(d.fromId) && live.has(d.toId))
     .map((d) => ({
@@ -802,48 +963,56 @@ export function toFlowGraph(
       },
     }));
 
-  /* ---- what has been unfolded ----
-     A phase opens into its actions; an action opens into its micro-steps. Both
-     hang below their parent and point up into it, so the sub-graph reads as
-     "these make up that". Nothing is drawn until it is asked for — every task
-     now arrives from the generator already broken down, so drawing on the
-     strength of "has steps" would put a hundred nodes on the sheet. */
-  const phaseById = new Map(nodes.map((n) => [n.id, n]));
+  /* ---- the actions, inside their frames ----
 
+     Positions are frame-relative: React Flow adds the parent's own position,
+     so a dragged frame carries its contents without any of them being
+     recomputed. Steps hang under the action that owns them, inside the same
+     frame, and only once that action has been opened. */
   for (const phase of graph.phases) {
-    const tasks = openTasks(phase, open);
+    const tasks = openTasks(phase);
     if (!tasks.length) continue;
 
-    const anchor = phaseById.get(phase.milestone.id);
-    if (!anchor) continue;
+    const frameId = phase.milestone.id;
+    const cols = colsFor(tasks.length);
+    const head = headHeight(phase.nodes.some((n) => n.state === 'current'));
+    const rows = gridRows(tasks);
 
-    /* Stacked, not laid out in a row. A row of actions is as wide as the number
-       of them, which overruns the next column the moment a phase has two — and
-       the column spacing is uniform, so there is nothing to absorb it.
-       Stacking keeps every sub-graph inside its own phase's width. */
-    const x = anchor.position.x + (NODE_W - TASK_W) / 2;
-    let y = anchor.position.y + anchor.height + TASK_GAP_Y;
+    // Where each grid row begins, once the rows above it have claimed theirs.
+    const rowTop: number[] = [];
+    let cursor = head;
+    for (const row of rows) {
+      rowTop.push(cursor);
+      cursor += gridRowHeight(row, open) + TASK_GAP_Y;
+    }
 
-    for (const task of tasks) {
+    tasks.forEach((task, index) => {
+      const slot = taskSlot(index, cols);
+      const x = slot.x;
+      const y = rowTop[Math.floor(index / cols)];
+
       const steps = drawnSteps(task, open);
       const all = task.subtasks ?? [];
       const done = all.filter((sub) => sub.isCompleted).length;
       const node = phase.nodes.find((n) => n.task.id === task.id);
 
-      /* `Now` belongs to whatever is actually being done, and a task that has
-         been broken down is a container for its steps rather than an action in
-         its own right. So the badge moves down to the promoted step and this
-         node shows its step meter instead — one `Now` on the canvas, at the
-         depth the work lives. */
+      /* `Now` belongs to whatever is actually being done. While a task's steps
+         are folded away the promoted step has no node of its own, so the badge
+         stays on the action and names the step in its own words. Open the task
+         and the badge moves down to the step it was naming — one `Now` on the
+         sheet either way, always on the deepest thing drawn. */
       const own = node?.state ?? (task.isCompleted ? 'done' : 'available');
+      const promotedHere = graph.promoted?.promotable.id === task.id;
+      const promotedStep = steps.length
+        ? undefined
+        : all.find((sub) => sub.id === graph.promoted?.promotable.id);
       const state: NodeState =
-        own === 'current' && graph.promoted?.promotable.id !== task.id
-          ? 'available'
-          : own;
+        own === 'current' && !promotedHere && !promotedStep ? 'available' : own;
 
       nodes.push({
         id: task.id,
         type: 'task',
+        parentId: frameId,
         position: { x, y },
         width: TASK_W,
         height: TASK_H,
@@ -856,40 +1025,35 @@ export function toFlowGraph(
           totalCount: all.length,
           route: positionOf(node?.fits ?? taskFits(task, filters)),
           open: open.tasks.has(task.id),
+          /* Named on the card while its steps are folded, so a constraint
+             still visibly changes the roadmap without anything being
+             unfolded to see it. */
+          nowTitle: promotedStep?.title ?? (promotedHere ? task.title : undefined),
+          fitCount: constrained
+            ? all.filter((sub) => !sub.isCompleted && taskFits(sub, filters)).length
+            : undefined,
         },
         draggable: false,
       });
 
-      // The task points up into its phase.
-      edges.push({
-        id: `detail-${task.id}`,
-        source: task.id,
-        target: phase.milestone.id,
-        sourceHandle: 'up',
-        targetHandle: 'down',
-        type: 'detail',
-        data: { open: true, remaining: 0, generated: false, route: 'none' },
-      });
-
       /* The steps, and the fork between them.
 
-         Unconstrained, they are a list: every step is a way through the task
+         Unconstrained they are a list: every step is a way through the task
          and none of them is *the* way. State a time or an energy level and the
-         same list becomes a decision — the steps that suit you stay on the
-         through line under their task, and the ones that do not step off it to
-         the left. Which of the three is live changes when the constraint does,
-         and that change is the canvas's one moving moment. */
-      let stepY = y + TASK_H + STEP_GAP_Y;
+         same list becomes a decision — the ones that suit you hold the line
+         under their action, and the ones that do not step off it to the left.
+         Which of them are live changes when the constraint does, and that is
+         the canvas's one authored moment. */
+      const stepLane = x + (TASK_W - STEP_W) / 2;
+      let stepY = y + TASK_H + STEP_LEAD_Y;
       for (const sub of steps) {
         const fits = taskFits(sub, filters);
         const folded = constrained && !fits;
         nodes.push({
           id: sub.id,
           type: 'task',
-          position: {
-            x: x + (TASK_W - STEP_W) / 2 - (folded ? FOLD_X : 0),
-            y: stepY,
-          },
+          parentId: frameId,
+          position: { x: stepLane - (folded ? FOLD_X : 0), y: stepY },
           width: STEP_W,
           height: STEP_H,
           measured: { width: STEP_W, height: STEP_H },
@@ -918,8 +1082,8 @@ export function toFlowGraph(
           id: `detail-${sub.id}`,
           source: sub.id,
           target: task.id,
-          sourceHandle: 'up',
-          targetHandle: 'down',
+          sourceHandle: 'parent',
+          targetHandle: 'child',
           type: 'detail',
           data: {
             open: true,
@@ -931,9 +1095,7 @@ export function toFlowGraph(
 
         stepY += STEP_H + STEP_GAP_Y;
       }
-
-      y = stepY;
-    }
+    });
   }
 
   return { nodes, edges };

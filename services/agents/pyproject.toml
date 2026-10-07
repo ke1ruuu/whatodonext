@@ -1,15 +1,11 @@
 [project]
 name = "wtdn-agents"
 version = "0.1.0"
-description = "What To Do Next — agent service built on the AWS Strands Agents SDK"
+description = "What To Do Next — agent service on the Anthropic API"
 requires-python = ">=3.12"
 dependencies = [
-    "strands-agents>=1.0.0",
-    "strands-agents[openai]",
-    "strands-agents[anthropic]",
-    "bedrock-agentcore",
-    "aws-opentelemetry-distro",
-    "boto3",
+    # `messages.parse` and the 2026 server-tool versions both need a recent SDK.
+    "anthropic>=0.125",
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "pydantic>=2.7",
@@ -18,12 +14,4 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-evals = ["strands-agents-evals", "pytest", "pytest-asyncio"]
-
-[tool.pytest.ini_options]
-asyncio_mode = "auto"
-
-[tool.uv.workspace]
-members = [
-    "whatodonext/app/WhatodonextAgent",
-]
+evals = ["pytest", "pytest-asyncio"]

@@ -120,8 +120,8 @@ async def build_roadmap(body: RoadmapRequest, _: None = Depends(require_token)):
 async def stream_roadmap(body: RoadmapRequest, _: None = Depends(require_token)):
     """Server-sent events for the roadmap builder.
 
-    The event stream itself is built in `operations.stream_roadmap`, so the
-    AgentCore transport emits byte-identical events.
+    The events themselves are built in `operations.stream_roadmap`; this route
+    only frames them.
     """
     return StreamingResponse(
         operations.stream_roadmap_sse(body.model_dump()),

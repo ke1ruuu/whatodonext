@@ -1,25 +1,31 @@
 """The shared execution path for every agent.
 
-Replaces agents/config.ts. What changed, and why:
+One provider, called directly. This file used to build a Strands `Agent` over a
+provider abstraction that could resolve to Anthropic, Bedrock Converse,
+Bedrock's OpenAI-compatible endpoint, or a generic gateway. All of that is gone.
+What is left is `AsyncAnthropic` and the four things the SDK does not do:
 
-* Structured output is delegated to Strands. The TypeScript executor told the
-  model "return ONLY valid JSON matching the requested schema" without ever
-  sending the schema, then scraped braces out of the reply. Passing
-  `structured_output_model` sends the real schema and returns a validated
-  object, so `extract_json_from_response`, the markdown-fence regex and the
-  content-block waterfall are all gone.
+* **A model pool with a breaker.** The SDK retries a 429 on the same model; it
+  does not know that Sonnet is standing by. The cascade here does, and it
+  cools a throttled model down so the next request skips it.
+* **Per-model request shaping.** Sampling was removed on the 4.7-and-later
+  generation — sending `temperature` to Opus 5 is a 400, not a no-op — while
+  Haiku 4.5 still takes it and rejects `effort`. The pool is mixed on purpose,
+  so the shape is decided per model rather than per agent.
+* **A schema failure is not a throttle.** Both used to be caught by the same
+  `except`, which burned the whole pool on what was really a prompt bug.
+  Failures are classified before we decide whether to cool a model down.
+* **Caching, exact and semantic**, in front of the request.
 
-* Timeouts cancel. `Promise.race` left the losing request running; asyncio
-  cancels the task when `wait_for` expires.
+### Why thinking is never passed
 
-* A schema failure is no longer mistaken for throttling. The TypeScript catch
-  treated a Zod error exactly like a 429 and burned the whole model pool on
-  what was really a prompt bug. Failures are classified before we decide
-  whether to cool a model down and move on.
-
-* Timeout budgets are realistic. The old 5.5s primary / 4.5s fallback could
-  not finish a six-milestone roadmap on any model in the pool, so the common
-  case was nine timeouts and a 40s failure.
+On this generation thinking is on by default and `output_config.effort` tunes
+its depth. Explicitly disabling it is worse than lowering effort: with thinking
+off, Opus 5 occasionally writes a tool call into its visible text instead of a
+`tool_use` block — the turn succeeds, the call never runs, nothing raises. So
+the parameter is simply never sent, and effort is the only lever. Haiku 4.5,
+which needs the older `budget_tokens` form to think at all, correspondingly
+does not think here, which is right for the work it is given.
 """
 
 from __future__ import annotations
@@ -29,12 +35,13 @@ import logging
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, TypeVar
 
+from anthropic import (
+    APIStatusError,
+    AsyncAnthropic,
+)
 from pydantic import BaseModel, ValidationError
-from strands import Agent
 
 from . import breaker, cache, settings
-from .hooks import TelemetryHook
-from .providers import build_model
 
 log = logging.getLogger("wtdn.agents")
 
@@ -52,6 +59,15 @@ class AgentNotPermitted(AgentUnavailable):
     A subclass of AgentUnavailable so existing callers still degrade to their
     heuristic fallbacks, but distinct enough to surface as a configuration
     problem rather than an outage.
+    """
+
+
+class AgentRefused(AgentUnavailable):
+    """A safety classifier declined the request.
+
+    Not an outage and not a bug: the next model in the pool would decline the
+    same input, so the cascade stops here. Subclassed from AgentUnavailable so
+    existing callers still fall back to their heuristics.
     """
 
 
@@ -89,7 +105,7 @@ class Budget:
 # everything else here is classification, ranking, or a couple of sentences,
 # where the guidance is that low effort holds quality at a fraction of the spend.
 ROADMAP_BUDGET = Budget(
-    temperature=0.4, max_tokens=16000, primary_timeout_s=90, fallback_timeout_s=70, effort="high"
+    temperature=0.4, max_tokens=16000, primary_timeout_s=240, fallback_timeout_s=180, effort="high"
 )
 BREAKDOWN_BUDGET = Budget(
     temperature=0.3, max_tokens=4096, primary_timeout_s=45, fallback_timeout_s=35, effort="low"
@@ -103,7 +119,7 @@ INTENT_BUDGET = Budget(
 # matters — what is still missing and what the answer just changed — is
 # reasoning, not recall.
 INTERVIEW_BUDGET = Budget(
-    temperature=0.5, max_tokens=4096, primary_timeout_s=45, fallback_timeout_s=35, effort="medium"
+    temperature=0.5, max_tokens=4096, primary_timeout_s=90, fallback_timeout_s=70, effort="medium"
 )
 STARTER_BUDGET = Budget(
     temperature=0.7, max_tokens=1024, primary_timeout_s=25, fallback_timeout_s=20, effort="low"
@@ -124,40 +140,100 @@ RESEARCH_BUDGET = Budget(
 )
 
 
-def _build_agent(
-    *, agent_name: str, model_id: str, system_prompt: str, budget: Budget, **extra: Any
-) -> tuple[Agent, TelemetryHook]:
-    hook = TelemetryHook(agent_name=agent_name, model_id=model_id)
-    agent = Agent(
-        model=build_model(
-            model_id,
-            temperature=budget.temperature,
-            max_tokens=budget.max_tokens,
-            effort=budget.effort,
-        ),
-        system_prompt=system_prompt,
-        hooks=[hook],
-        callback_handler=None,
-        **extra,
-    )
-    return agent, hook
+_client: AsyncAnthropic | None = None
+
+
+def client() -> AsyncAnthropic:
+    """One client for the process, built on first use.
+
+    `max_retries=0` on purpose. The SDK's own retry would re-send a throttled
+    request to the same model inside this agent's timeout budget, spending it
+    on the one model already known to be busy. The pool below is the retry:
+    it moves to the next model and cools the first one down.
+    """
+    global _client
+    if _client is None:
+        _client = AsyncAnthropic(api_key=settings.anthropic_api_key(), max_retries=0)
+    return _client
+
+
+def _shape(model_id: str, budget: Budget) -> dict[str, Any]:
+    """The request fields this particular model accepts.
+
+    See the note at the top of the file: `thinking` is never sent. Effort is
+    the depth lever on the models that take it, and the models that do not take
+    it take temperature instead.
+    """
+    if settings.accepts_effort(model_id):
+        return {"output_config": {"effort": budget.effort}}
+    return {"temperature": budget.temperature}
+
+
+def _system(system_prompt: str) -> list[dict[str, Any]]:
+    """The system prompt, marked cacheable.
+
+    Every agent here sends a long, byte-stable system prompt — the roadmap
+    agent's carries a whole domain skill file — and then a short, volatile user
+    turn. That is the shape prompt caching is for: one breakpoint at the end of
+    the system block, nothing volatile before it. A prompt too short to meet
+    the model's minimum cacheable prefix is simply not cached, which costs
+    nothing and needs no special case.
+    """
+    return [
+        {
+            "type": "text",
+            "text": system_prompt,
+            "cache_control": {"type": "ephemeral"},
+        }
+    ]
+
+
+def _parsed(message: Any, schema: type[T]) -> T:
+    """Pull the validated object out of a parsed message.
+
+    The SDK attaches it to the text block it came from rather than to the
+    message, and a turn that thought first has thinking blocks ahead of that
+    text. A refusal is checked before any of it: the API returns 200 with
+    `stop_reason: "refusal"` and no usable content, and reading `content`
+    without that guard turns a policy decline into a confusing schema error.
+    """
+    if getattr(message, "stop_reason", None) == "refusal":
+        detail = getattr(message, "stop_details", None)
+        category = getattr(detail, "category", None) or "unspecified"
+        raise AgentRefused(f"the model declined this request ({category})")
+
+    for block in message.content:
+        value = getattr(block, "parsed_output", None)
+        if value is not None:
+            return value
+
+    if getattr(message, "stop_reason", None) == "max_tokens":
+        raise ValueError("output hit max_tokens before the object was complete")
+    raise ValueError("no parsed output in the response")
 
 
 async def _candidates() -> tuple[str, list[str]]:
     if not settings.is_configured():
-        raise AgentUnavailable("AWS credentials are not configured in the environment")
+        raise AgentUnavailable("ANTHROPIC_API_KEY is not set")
     pool = settings.active_models()
     available = await breaker.healthy(pool.all)
     return pool.primary, (available or pool.all)
 
 
 def _is_schema_failure(err: BaseException) -> bool:
+    """The model answered, and the answer did not fit the schema.
+
+    Worth separating from an outage: it points at the prompt or the schema, and
+    no amount of moving down the model pool will fix it. A 400 naming the
+    output format is the server rejecting the schema itself rather than the
+    model failing to satisfy it, and belongs in the same bucket.
+    """
     if isinstance(err, ValidationError):
         return True
-    # Strands raises a provider-agnostic structured-output error; match on the
-    # name so a rename in the SDK degrades to "treat as transient" rather than
-    # an ImportError at module load.
-    return "structuredoutput" in type(err).__name__.lower()
+    if isinstance(err, APIStatusError) and err.status_code == 400:
+        detail = str(err).lower()
+        return "output_config" in detail or "output_format" in detail or "schema" in detail
+    return False
 
 
 async def run_structured(
@@ -173,7 +249,7 @@ async def run_structured(
     semantic_category: str | None = None,
     semantic_variant: str = "",
     ttl: int = cache.TTL_RESULT,
-    agent_kwargs: dict[str, Any] | None = None,
+    request_kwargs: dict[str, Any] | None = None,
 ) -> T:
     exact_key = (
         cache.result_key(task_type, cache_payload)
@@ -210,22 +286,20 @@ async def run_structured(
         timeout = (
             budget.primary_timeout_s if model_id == primary else budget.fallback_timeout_s
         )
-        agent, _hook = _build_agent(
-            agent_name=agent_name,
-            model_id=model_id,
-            system_prompt=system_prompt,
-            budget=budget,
-            **(agent_kwargs or {}),
-        )
         try:
-            result = await asyncio.wait_for(
-                agent.invoke_async(prompt, structured_output_model=schema),
+            message = await asyncio.wait_for(
+                client().messages.parse(
+                    model=model_id,
+                    max_tokens=budget.max_tokens,
+                    system=_system(system_prompt),
+                    messages=[{"role": "user", "content": prompt}],
+                    output_format=schema,
+                    **_shape(model_id, budget),
+                    **(request_kwargs or {}),
+                ),
                 timeout=timeout,
             )
-            value = result.structured_output
-            if value is None:
-                raise ValueError("model returned no structured output")
-
+            value = _parsed(message, schema)
             payload = value.model_dump(mode="json")
             await asyncio.gather(*(cache.put(key, payload, ttl) for key in keys))
             return value
@@ -268,7 +342,7 @@ async def run_text(
     task_type: str | None = None,
     cache_payload: Any = None,
     ttl: int = cache.TTL_SHORT,
-    agent_kwargs: dict[str, Any] | None = None,
+    request_kwargs: dict[str, Any] | None = None,
 ) -> str:
     exact_key = (
         cache.result_key(task_type, cache_payload)
@@ -287,18 +361,21 @@ async def run_text(
         timeout = (
             budget.primary_timeout_s if model_id == primary else budget.fallback_timeout_s
         )
-        agent, _hook = _build_agent(
-            agent_name=agent_name,
-            model_id=model_id,
-            system_prompt=system_prompt,
-            budget=budget,
-            **(agent_kwargs or {}),
-        )
         try:
-            result = await asyncio.wait_for(
-                agent.invoke_async(prompt), timeout=timeout
+            message = await asyncio.wait_for(
+                client().messages.create(
+                    model=model_id,
+                    max_tokens=budget.max_tokens,
+                    system=_system(system_prompt),
+                    messages=[{"role": "user", "content": prompt}],
+                    **_shape(model_id, budget),
+                    **(request_kwargs or {}),
+                ),
+                timeout=timeout,
             )
-            text = str(result).strip()
+            text = "".join(
+                block.text for block in message.content if block.type == "text"
+            ).strip()
             if text:
                 if exact_key:
                     await cache.put(exact_key, text, ttl)
@@ -341,9 +418,9 @@ async def stream_structured(
     two conflicting sets of events to a client that has already rendered the
     first. Callers that need the cascade should use `run_structured`.
 
-    Providers that emit structured output as a tool call rather than as text
-    produce few or no token events. The result event is what callers must
-    depend on; tokens are progress decoration.
+    Structured output arrives as text, so the token events are the object being
+    written — useful as progress, not as something to parse. The result event is
+    what callers depend on.
     """
     exact_key = (
         cache.result_key(task_type, cache_payload)
@@ -373,56 +450,62 @@ async def stream_structured(
                 pass
 
     primary, _models = await _candidates()
-    agent, _hook = _build_agent(
-        agent_name=agent_name,
-        model_id=primary,
-        system_prompt=system_prompt,
-        budget=budget,
-    )
 
     try:
-        stream = agent.stream_async(prompt, structured_output_model=schema)
-        pending: asyncio.Task | None = None
-        try:
-            async with asyncio.timeout(budget.primary_timeout_s):
-                while True:
-                    pending = asyncio.create_task(anext(stream))
-                    while not pending.done():
-                        done, _ = await asyncio.wait({pending}, timeout=_HEARTBEAT_INTERVAL_S)
-                        if not done:
-                            yield "heartbeat", None
-                    try:
-                        event = pending.result()
-                    except StopAsyncIteration:
-                        break
-                    pending = None
-                    if "data" in event:
-                        yield "token", event["data"]
-                    elif "result" in event:
-                        value = getattr(event["result"], "structured_output", None)
-                        if value is None:
-                            raise AgentUnavailable(
-                                f"[{agent_name}] stream produced no structured output"
-                            )
-                        payload = value.model_dump(mode="json")
-                        for key in keys:
-                            asyncio.create_task(cache.put(key, payload, ttl))
-                        yield "result", value
-                        return
-        finally:
-            if pending and not pending.done():
-                pending.cancel()
-                await asyncio.gather(pending, return_exceptions=True)
-            if hasattr(stream, "aclose"):
-                await stream.aclose()
+        async with asyncio.timeout(budget.primary_timeout_s):
+            async with client().messages.stream(
+                model=primary,
+                max_tokens=budget.max_tokens,
+                system=_system(system_prompt),
+                messages=[{"role": "user", "content": prompt}],
+                output_format=schema,
+                **_shape(primary, budget),
+            ) as stream:
+                last_beat = asyncio.get_running_loop().time()
+
+                async for event in stream:
+                    now = asyncio.get_running_loop().time()
+                    # A long think emits nothing the caller can render, and the
+                    # SSE connection in front of this one will be dropped by an
+                    # idle proxy long before the plan arrives.
+                    if now - last_beat >= _HEARTBEAT_INTERVAL_S:
+                        last_beat = now
+                        yield "heartbeat", None
+
+                    if event.type == "text":
+                        yield "token", event.text
+
+                message = await stream.get_final_message()
+                value = _parsed(message, schema)
+                payload = value.model_dump(mode="json")
+                for key in keys:
+                    asyncio.create_task(cache.put(key, payload, ttl))
+                yield "result", value
+                return
     except asyncio.TimeoutError as err:
-        log.warning("[%s] %s stream timed out after %ss", agent_name, primary, budget.primary_timeout_s)
+        log.warning(
+            "[%s] %s stream timed out after %ss",
+            agent_name,
+            primary,
+            budget.primary_timeout_s,
+        )
         raise AgentUnavailable(f"[{agent_name}] stream timed out") from err
     except AgentUnavailable:
         raise
     except Exception as err:  # noqa: BLE001
-        # Classify the same way the non-streaming path does, so callers can tell
-        # a configuration problem from an outage.
+        # A schema failure reaches here as a ValidationError raised from inside
+        # the SDK's stream accumulator: it parses each text block as it closes,
+        # so a single out-of-range field kills a stream that has already emitted
+        # a thousand tokens. There is no fallback to try — this path uses the
+        # primary only — so the one thing worth doing is naming the real cause
+        # rather than reporting the provider as down.
+        if _is_schema_failure(err):
+            log.warning("[%s] %s stream failed schema validation: %s", agent_name, primary, err)
+            raise SchemaRejected(
+                f"[{agent_name}] the stream completed but did not satisfy {schema.__name__}"
+            ) from err
+        # Classify the rest the same way the non-streaming path does, so callers
+        # can tell a configuration problem from an outage.
         if breaker.is_auth_error(err):
             log.error("[%s] credentials rejected on %s: %s", agent_name, primary, err)
             raise AgentNotPermitted(

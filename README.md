@@ -67,16 +67,16 @@ What To Do Next operates through a coordinated interaction loop powered by an ag
 
 ### 2. Under the Hood: The Agent Service
 
-The agents run as a Python service (`services/agents`) built on the **AWS Strands
-Agents SDK**. Next.js calls it over HTTP; the service is stateless and never
-touches the database.
+The agents run as a Python service (`services/agents`) that calls the
+**Anthropic API** directly. Next.js calls it over HTTP; the service is stateless
+and never touches the database.
 
 ```
   Next.js (server actions + SSE route)
             │  HTTP, X-Agents-Token
             ▼
   ┌─────────────────────────────────────────────┐
-  │  services/agents  — FastAPI + Strands        │
+  │  services/agents  — FastAPI + Anthropic SDK  │
   │                                              │
   │  Guardrails      deterministic scope + spam  │
   │                  checks before any model call│
@@ -85,28 +85,29 @@ touches the database.
   │                  · interview · next action   │
   │  Skills          per-category roadmap rules  │
   │                  loaded as markdown          │
-  │  Runner          structured output, result   │
-  │                  cache, model cascade,        │
-  │                  cancelling timeouts          │
-  │  Hooks           per-invocation model latency│
+  │  Runner          structured output, prompt   │
+  │                  caching, result cache, model│
+  │                  cascade, cancelling timeouts│
   └─────────────────────────────────────────────┘
             │
             ▼
-  Amazon Bedrock (Converse) or Bedrock Mantle (OpenAI-compatible)
+  Claude on the Anthropic API  (claude-opus-5)
 ```
 
 Each agent is a Pydantic schema, a prompt, and a call to
-`agent(prompt, structured_output_model=...)`. The schema is sent to the model
-rather than merely validated against afterwards, so there is no JSON scraping
-anywhere in the path.
+`client.messages.parse(output_format=...)`. The schema is sent to the model as
+the response format rather than merely validated against afterwards, so there is
+no JSON scraping anywhere in the path. The system prompt carries a cache
+breakpoint, so a category's skill file is written to cache once and read back on
+every later request.
 
 * **Intent Verifier** — instant regex guardrails against spam and prompt
   injection, then a model call for genuine judgment. Enforces audience scope: a
   valid goal that belongs to another domain is declined with an explanation,
   kept distinct from "that isn't a goal".
-* **Interview** — a deterministic state machine with two model calls in it. Pass
-  a session id and the conversational turn is persisted through a Strands
-  session manager.
+* **Interview** — one adaptive model call per turn. It extracts every field it
+  can from the answer, redraws the roadmap outline, and asks only for what it
+  still cannot infer.
 * **Roadmap Architect** — milestone phases and tasks, with domain guidance
   loaded per category from `services/agents/app/skills/`. Streams over SSE.
 * **Task Breakdown** — three micro-steps for a task that feels too heavy to start.
@@ -131,7 +132,7 @@ Prompt regression tests live in `services/agents/evals/`.
 
 * **Framework**: Next.js 16 (App Router, Server Actions, Route Handlers)
 * **Frontend**: React 19, Tailwind CSS v4, Framer Motion, Lucide Icons
-* **AI Core**: Python service on the AWS Strands Agents SDK (`strands-agents`), FastAPI, Pydantic — Amazon Bedrock or Bedrock Mantle
+* **AI Core**: Python service on the Anthropic SDK (`anthropic`), FastAPI, Pydantic — Claude on the Anthropic API
 * **Cache & Storage**: Upstash Redis (Semantic & Result caching)
 * **Database**: Neon Serverless PostgreSQL (`@neondatabase/serverless`)
 * **Authentication**: Clerk (`@clerk/nextjs`)
@@ -147,7 +148,7 @@ Prompt regression tests live in `services/agents/evals/`.
 * Python 3.12+ (for the agent service in `services/agents`)
 * Neon PostgreSQL database
 * Clerk account for authentication
-* (Optional for live AI features) AWS Bedrock credentials
+* (Optional for live AI features) an Anthropic API key
 * (Optional for caching) Upstash Redis database
 
 ### 1. Clone & Install Dependencies
@@ -177,11 +178,10 @@ CLERK_SECRET_KEY="sk_test_..."
 # Neon Database
 DATABASE_URL="postgresql://user:pass@ep-....neon.tech/neondb?sslmode=require"
 
-# AI Engine: AWS Bedrock
-AWS_ACCESS_KEY_ID="AKIA..."
-AWS_SECRET_ACCESS_KEY="..."
-AWS_REGION="us-east-1"
-AWS_BEDROCK_MODEL_ID="amazon.nova-micro-v1:0"
+# AI Engine: Claude
+ANTHROPIC_API_KEY="sk-ant-..."
+# Optional — defaults to claude-opus-5
+ANTHROPIC_MODEL_ID="claude-opus-5"
 
 # Upstash Redis (AI Cache & Rate Limiting)
 UPSTASH_REDIS_REST_URL="https://...upstash.io"
@@ -198,6 +198,13 @@ deploying a version with schema changes:
 bun run db:migrate
 # or npm run db:migrate
 ```
+
+### Optional: GitHub and local/SSH connections
+
+Settings now includes **Connections** and **Machines & SSH**. Follow
+[the connections setup guide](docs/CONNECTIONS.md) to configure GitHub OAuth
+and pair the repository-owned connector. This release verifies account and
+project access; AI file edits and command execution are a separate stage.
 
 ### 4. Run Development Server
 

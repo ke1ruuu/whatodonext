@@ -1,12 +1,10 @@
-import { connection } from 'next/server';
-import { getGoalByPhaseIdAction } from '@/app/actions/goals';
-import PhaseClient from './PhaseClient';
+import { redirect } from 'next/navigation';
 
+/* A milestone opens on the roadmap now, in the milestone view, rather than on a
+   page of its own. Old links and bookmarks land there. */
 export default async function PhasePage({ params }: {
   params: Promise<{ phaseId: string }>;
 }) {
-  await connection();
   const { phaseId } = await params;
-  const initialGoal = await getGoalByPhaseIdAction(phaseId);
-  return <PhaseClient key={phaseId} phaseId={phaseId} initialGoal={initialGoal} />;
+  redirect(`/space?milestone=${encodeURIComponent(phaseId)}`);
 }

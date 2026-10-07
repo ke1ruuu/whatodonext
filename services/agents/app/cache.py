@@ -6,7 +6,7 @@ Ported from lib/aiCache.ts with two changes:
    only the prompt's content words, so a goal asked with a 7-day horizon could
    be served a cached 90-day roadmap. targetDays now participates in the key.
 2. The context and session layers are gone. Both were written but never read;
-   conversation state is handled by a Strands session manager instead.
+   conversation state is the caller's, passed in on every request.
 """
 
 from __future__ import annotations

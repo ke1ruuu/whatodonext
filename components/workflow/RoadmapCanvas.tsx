@@ -11,15 +11,11 @@ import {
   ReactFlow,
   Background,
   BackgroundVariant,
-  MiniMap,
   Panel,
-  useEdgesState,
   useNodesState,
-  type Connection,
   type Edge,
   type Node,
   type NodeMouseHandler,
-  type OnConnectEnd,
   type OnNodeDrag,
   type Viewport,
 } from '@xyflow/react';
@@ -28,36 +24,87 @@ import {
 // the app's achromatic system.
 import '@xyflow/react/dist/base.css';
 
-import { Maximize2, Minus, Pencil, Plus, SquareArrowOutUpRight, Trash2 } from 'lucide-react';
-import { wouldCycle } from '@/lib/phaseGraph';
 import {
-  NODE_W,
-  type CanvasExpansion,
-  WorkflowGraph,
-  toFlowGraph,
-} from '@/lib/workflowGraph';
-import { useSettlingPositions } from '@/lib/canvasMotion';
-import { PhaseNode } from './PhaseNode';
-import { TaskNode } from './TaskNode';
-import { DetailEdge, GateConnectionLine, GateEdge } from './GateEdge';
+  Check,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Focus,
+  Lock,
+  Maximize2,
+  Minus,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import type { Goal } from '@/types';
+import { wouldCycle } from '@/lib/phaseGraph';
+import { type WorkflowGraph, joinTitles } from '@/lib/workflowGraph';
+import { counted } from '@/lib/intl';
+import {
+  type Box,
+  type Level,
+  type MilestoneFrame,
+  type TreeNode,
+  ROOT_ID,
+  SIZE,
+  buildTree,
+  focusOf,
+  layoutTree,
+  milestoneFrames,
+  milestoneOf,
+  nearestVisible,
+  treeLines,
+  visibleIds,
+} from '@/lib/canvasTree';
+import { type ActionId, matchesBinding } from '@/lib/keymap';
+import { useKeymap } from '@/lib/useKeymap';
+import { TreeNodeCard, type TreeNodeData } from './TreeNodeCard';
+import { BranchEdge, type BranchEdgeData } from './BranchEdge';
+import { NextMilestone } from './NextMilestone';
 
 // Defined at module scope: React Flow rebuilds its internal component map when
 // these change identity, so an inline object would remount every node on every
 // render.
-const nodeTypes = { phase: PhaseNode, task: TaskNode };
-const edgeTypes = { gate: GateEdge, detail: DetailEdge };
+const nodeTypes = { tree: TreeNodeCard };
+const edgeTypes = { branch: BranchEdge };
 
-const MINIMAP_FROM = 12;
+/** The furthest out anyone can zoom, and what "fit" is allowed to reach. */
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 1.6;
 
 /**
- * How far "fit the whole roadmap" is allowed to zoom out.
+ * The least an opening frame will zoom to.
  *
- * A true fit of a four-column band into a 402px phone lands around 0.26, where
- * a 15px title renders at four pixels — the whole roadmap on screen and not one
- * word of it readable. Below this the fit stops shrinking and the drawing runs
- * off the edge instead, which panning can solve and illegibility cannot.
+ * A 13px title at 0.5 renders at six pixels. Below this the frame stops
+ * shrinking and the milestone runs off the edge instead; the fit button still
+ * fits, because that is a question someone asked.
  */
-const FIT_MIN_ZOOM = 0.45;
+const OPEN_MIN_ZOOM = 0.6;
+const READING_ZOOM = 1;
+
+/**
+ * How much of the next milestone an opening frame leaves showing beside the
+ * one in focus, in canvas units — the gap and a card's width. Enough to see
+ * there is more, blurred, to the right.
+ */
+const PEEK = 360;
+
+/** How far in from the open area's edge a milestone lands. */
+const LANDING = 28;
+
+const NO_FOLDS: ReadonlyMap<string, boolean> = new Map();
+
+/** The container's size and what floats over it, in its own pixels. */
+interface Room {
+  w: number;
+  h: number;
+  head?: Box;
+  chrome: Box[];
+}
+
+function easeInOut(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
 
 export interface CanvasInset {
   /** Space the inspector is occupying, so framing does not park a node under it. */
@@ -70,502 +117,743 @@ export interface CanvasInset {
 }
 
 interface RoadmapCanvasProps {
+  /** The plan itself, which folds and focus are remembered against. Null on the intake preview. */
+  goal: Goal | null;
   graph: WorkflowGraph;
   selectedPhaseId: string | null;
-  onSelectPhase: (phaseId: string | null) => void;
-  /** Give the canvas the height of the screen rather than a fixed band. */
+  onSelectPhase: (id: string | null) => void;
   fullBleed?: boolean;
-  /**
-   * Fill whatever the parent gives it, rather than a screen or a fixed band.
-   *
-   * For the canvas beside the intake conversation, which lives in a column of
-   * someone else's height. Also drops the frame: inside a split layout the
-   * column edge is already the boundary, and a second border around it would
-   * read as a widget on a page rather than as the sheet the workspace shows.
-   */
   stretch?: boolean;
-  /** Floated over the drawing, top-left: what sheet is this. */
   caption?: React.ReactNode;
-  /** Floated over the drawing, bottom: what is being filtered. */
-  constraints?: React.ReactNode;
-  /** Present these and the canvas becomes editable; omit them and it is a map. */
-  onMovePhase?: (phaseId: string, x: number, y: number) => void;
+  /** Milestone gates, set from a milestone's menu under "Starts after". */
   onConnectPhases?: (fromId: string, toId: string) => void;
   onDisconnectPhases?: (fromId: string, toId: string) => void;
-  onCreatePhase?: (at: { x: number; y: number }, fromId?: string) => void;
-  onDeletePhase?: (phaseId: string) => void;
-  onRenamePhase?: (phaseId: string) => void;
+  /** Present this and the canvas becomes editable; omit it and it is a map. */
+  onRenameNode?: (kind: Level, id: string, title: string) => void;
+  /** Siblings, reordered. Sent as the full new order under one parent. */
+  onReorderNodes?: (kind: Level, parentId: string | undefined, ids: string[]) => void;
+  /** Add a milestone — gated after `afterId` when one is given. */
+  onCreateNode?: (kind: Level, afterId: string | undefined) => void;
+  onDeleteNode?: (kind: Level, id: string) => void;
+  /** Open a milestone in the milestone view, where the agent and the resources live. */
   onOpenPhase?: (phaseId: string) => void;
   inset?: CanvasInset;
-  /** A message from the page — a failed save, usually. Outranks the canvas's own. */
+  /** A failed save, said once over the canvas. */
   notice?: string | null;
-  /** Where the canvas sends its own refusals, so one line reports both. */
-  onNotice?: (message: string) => void;
+  /**
+   * Blur every milestone but the one in focus. Off for the intake preview,
+   * where the whole plan being sketched is the point.
+   */
+  focusBlur?: boolean;
+  /** Something is open over the canvas and owns the keyboard. */
+  suspended?: boolean;
+  /** Put this node's title into edit, once — a milestone just added is named on its card. */
+  renameRequest?: string | null;
 }
 
-/** Bounding box of the drawing, in canvas coordinates. */
-function graphBounds(
-  nodes: { position: { x: number; y: number }; width: number; height: number }[]
-) {
-  if (!nodes.length) return { x: 0, y: 0, w: 1, h: 1 };
-  let minX = Infinity,
-    minY = Infinity,
-    maxX = -Infinity,
-    maxY = -Infinity;
-  for (const n of nodes) {
-    minX = Math.min(minX, n.position.x);
-    minY = Math.min(minY, n.position.y);
-    maxX = Math.max(maxX, n.position.x + n.width);
-    maxY = Math.max(maxY, n.position.y + n.height);
-  }
-  return { x: minX, y: minY, w: Math.max(maxX - minX, 1), h: Math.max(maxY - minY, 1) };
+/** How far the drawn plan reaches, in canvas units, circles included. */
+function extentOf(frames: MilestoneFrame[]) {
+  if (!frames.length) return { left: 0, top: 0, right: 1, bottom: 1 };
+  return {
+    left: Math.min(...frames.map((f) => f.left)),
+    top: 0,
+    right: Math.max(...frames.map((f) => f.right)),
+    bottom: Math.max(...frames.map((f) => (f.next ? f.next.y + 24 : f.foot))),
+  };
 }
 
 interface MenuState {
-  phaseId: string;
+  id: string;
   x: number;
   y: number;
 }
 
 export const RoadmapCanvas: React.FC<RoadmapCanvasProps> = ({
+  goal,
   graph,
   selectedPhaseId,
   onSelectPhase,
   fullBleed,
   stretch,
   caption,
-  constraints,
-  onMovePhase,
   onConnectPhases,
   onDisconnectPhases,
-  onCreatePhase,
-  onDeletePhase,
-  onRenamePhase,
+  onRenameNode,
+  onReorderNodes,
+  onCreateNode,
+  onDeleteNode,
   onOpenPhase,
   inset,
-  notice: externalNotice,
-  onNotice,
+  notice,
+  focusBlur,
+  suspended = false,
+  renameRequest = null,
 }) => {
-  const editable = Boolean(onMovePhase && onConnectPhases);
-
-  /* What has been opened, and nothing more.
-     Every task now arrives from the generator already broken into micro-steps,
-     so a six-phase roadmap is a hundred-odd nodes if depth is drawn on the
-     strength of having any. The sheet stays the roadmap until a card is asked
-     to open, which keeps the opening view the same size whatever the plan
-     underneath it weighs. */
-  const [expanded, setExpanded] = useState<CanvasExpansion>(() => ({
-    phases: new Set<string>(),
-    tasks: new Set<string>(),
-  }));
-
-  const projected = useMemo(
-    () => toFlowGraph(graph, { editable, expanded }),
-    [graph, editable, expanded]
-  );
+  const editable = Boolean(onRenameNode);
+  const reorderable = editable && Boolean(onReorderNodes);
+  const keymap = useKeymap();
   const containerRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
 
-  /* A child's parent, for the unfold: a task belongs to its phase and a step to
-     its task, and the containment wires already say so. Reading it back off
-     them beats threading a second copy of the same fact through the
-     projection. */
-  const originOf = useCallback(
-    (id: string) =>
-      projected.edges.find((e) => e.type === 'detail' && e.source === id)?.target,
-    [projected.edges]
-  );
-  const motion = useSettlingPositions(projected.nodes, originOf);
-  const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
+  const [renaming, setRenaming] = useState<string | null>(null);
+  /* Adjusted during render rather than in an effect, so the card renders
+     straight into its field instead of a frame later. */
+  const [askedRename, setAskedRename] = useState<string | null>(null);
+  if (renameRequest !== askedRename) {
+    setAskedRename(renameRequest);
+    if (renameRequest) setRenaming(renameRequest);
+  }
   const [menu, setMenu] = useState<MenuState | null>(null);
+  /* Deleting a milestone takes a second click on the same menu. */
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [localNotice, setLocalNotice] = useState<string | null>(null);
 
-  // React Flow renders nodes with visibility:hidden until it has measured them,
-  // then reports the size back as a `dimensions` change. Without an
-  // onNodesChange handler that change is dropped, the store never marks the
-  // nodes measured, and they stay invisible forever — present in the DOM, at
-  // the right coordinates, and unpaintable.
-  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(
-    projected.nodes as unknown as Node[]
+  /** Said once over the canvas, then gone. */
+  const say = useCallback((message: string) => {
+    setLocalNotice(message);
+    window.setTimeout(() => setLocalNotice((n) => (n === message ? null : n)), 3600);
+  }, []);
+
+  const tree = useMemo(() => buildTree(graph), [graph]);
+
+  /* ---- folding --------------------------------------------------------- */
+
+  /* What the person chose to fold or unfold, per goal. Keyed rather than reset
+     in an effect, so switching goals never draws one frame of the previous
+     goal's folds over the next one's tree. */
+  const planKey = goal?.id ?? 'draft';
+  const [folds, setFolds] = useState<{ key: string; chosen: ReadonlyMap<string, boolean> }>(
+    () => ({ key: planKey, chosen: NO_FOLDS })
   );
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(
-    projected.edges as unknown as Edge[]
-  );
+  const chosen = folds.key === planKey ? folds.chosen : NO_FOLDS;
 
-  // Re-project when the goal changes: completing a task moves the promoted
-  // node and can open a gate. Measurements already in the store are preserved
-  // so this does not send the nodes back to hidden.
-  useEffect(() => {
-    setNodes((current) => {
-      const measured = new Map(current.map((n) => [n.id, n.measured]));
-      return (projected.nodes as unknown as Node[]).map((next) => ({
-        ...next,
-        // Where it is this frame, which is on its way to `next.position`
-        // whenever the drawing has just rearranged.
-        position: motion.positionOf(next.id) ?? next.position,
-        measured: next.measured ?? measured.get(next.id),
-        selected: next.id === selectedPhaseId,
-      }));
-    });
-    // `motion.version` is what re-runs this once per frame while the drawing
-    // is rearranging; `positionOf` is stable and only reads the positions.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projected, selectedPhaseId, setNodes, motion.positionOf, motion.version]);
-
-  useEffect(() => {
-    setEdges(projected.edges as unknown as Edge[]);
-  }, [projected, setEdges]);
-
-  /* A message that names what went wrong and then gets out of the way. The app
-     has no toast system and this canvas is not the place to introduce one. */
-  const say = useCallback(
-    (message: string) => {
-      if (onNotice) {
-        onNotice(message);
-        return;
-      }
-      setLocalNotice(message);
-      window.setTimeout(
-        () => setLocalNotice((n) => (n === message ? null : n)),
-        4000
+  /* A finished branch starts folded. It is done, its insides are the least
+     interesting part of the plan, and leaving it open spends the screen on
+     work that is behind you. It unfolds like any other. */
+  const isFolded = useCallback(
+    (id: string) => {
+      const choice = chosen.get(id);
+      if (choice !== undefined) return choice;
+      const node = tree.nodes.get(id);
+      return Boolean(
+        node && node.kind !== 'roadmap' && node.state === 'done' && node.childIds.length
       );
     },
-    [onNotice]
+    [chosen, tree]
   );
 
-  const notice = externalNotice ?? localNotice;
+  const setFolded = useCallback(
+    (entries: [string, boolean][]) => {
+      setFolds((prev) => {
+        const next = new Map(prev.key === planKey ? prev.chosen : NO_FOLDS);
+        for (const [id, folded] of entries) next.set(id, folded);
+        return { key: planKey, chosen: next };
+      });
+    },
+    [planKey]
+  );
+
+  const visible = useMemo(() => visibleIds(tree, isFolded), [tree, isFolded]);
+  const placement = useMemo(() => layoutTree(tree, isFolded), [tree, isFolded]);
+  const frames = useMemo(
+    () => milestoneFrames(tree, visible, placement),
+    [tree, visible, placement]
+  );
+  const extent = useMemo(() => extentOf(frames), [frames]);
+
+  /** Where `Now` is drawn: on the action, or on whatever has it folded away. */
+  const nowAt = useMemo(
+    () => nearestVisible(tree, visible, graph.promoted?.promotable.id),
+    [tree, visible, graph.promoted]
+  );
+
+  /* ---- focus ----------------------------------------------------------- */
+
+  /* The milestone in focus: the one chosen — by its circle, or by clicking
+     into it — or else the one holding `Now`. Kept per goal, like the folds. */
+  const [picked, setPicked] = useState<{ key: string; id: string } | null>(null);
+  const nowMilestone =
+    milestoneOf(tree, graph.promoted?.promotable.id) ?? frames[0]?.id;
+  const pickedId =
+    picked && picked.key === planKey && tree.nodes.has(picked.id) ? picked.id : undefined;
+  const focusMilestone = pickedId ?? nowMilestone;
+
+  const sharp = useMemo(
+    () => (focusBlur ? focusOf(tree, focusMilestone) : null),
+    [focusBlur, tree, focusMilestone]
+  );
+
+  /* The inked path leads to the thing being worked on in the milestone in
+     focus: what was clicked there, else `Now` if it is there. */
+  const toward = useMemo(() => {
+    const promoted = graph.promoted?.promotable.id;
+    if (!focusBlur) return promoted;
+    const inFocus = (id: string | null | undefined) =>
+      id && milestoneOf(tree, id) === focusMilestone ? id : undefined;
+    return inFocus(selectedPhaseId) ?? inFocus(promoted);
+  }, [focusBlur, tree, focusMilestone, selectedPhaseId, graph.promoted]);
+
+  const projected = useMemo(() => {
+    const nodes: Node[] = [];
+    for (const id of tree.order) {
+      if (!visible.has(id)) continue;
+      const node = tree.nodes.get(id)!;
+      if (node.kind === 'roadmap') continue;
+      const { w, h } = SIZE[node.kind];
+      const data: TreeNodeData = {
+        node,
+        folded: isFolded(id),
+        flagged: id === nowAt,
+        renaming: renaming === id,
+        dim: Boolean(sharp && !sharp.has(id)),
+      };
+      nodes.push({
+        id,
+        type: 'tree',
+        position: placement.get(id) ?? { x: 0, y: 0 },
+        width: w,
+        height: h,
+        measured: { width: w, height: h },
+        selected: id === selectedPhaseId,
+        // Tasks and steps are reordered by dragging them among their siblings.
+        // Milestones are not: their order is the gates', and a drop that
+        // snapped back to where the gates put it would read as a refusal.
+        draggable: reorderable && node.kind !== 'milestone',
+        data,
+      });
+    }
+
+    const edges: Edge[] = treeLines(tree, visible, toward).map((line) => {
+      const target = tree.nodes.get(line.target)!;
+      const data: BranchEdgeData = {
+        state: target.state,
+        route: target.route,
+        lit: line.lit,
+        dim: Boolean(sharp && !sharp.has(line.target)),
+      };
+      return {
+        id: line.id,
+        source: line.source,
+        target: line.target,
+        sourceHandle: 'down',
+        targetHandle: 'in',
+        type: 'branch',
+        selectable: false,
+        focusable: false,
+        data,
+      };
+    });
+    /* Siblings share a rail, so paint order decides what that rail looks
+       like: faint lines first, the lit way to the thing being worked on last,
+       so the darker stroke is always the one on top. */
+    const weight = (edge: Edge) => {
+      const line = edge.data as BranchEdgeData;
+      if (line.lit) return 2;
+      return line.dim || line.route === 'off' ? 0 : 1;
+    };
+    edges.sort((a, b) => weight(a) - weight(b));
+    return { nodes, edges };
+  }, [tree, visible, placement, isFolded, nowAt, renaming, selectedPhaseId, reorderable, sharp, toward]);
+
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>(projected.nodes);
+
+  /* ---- the room -------------------------------------------------------- */
+
+  /* The container, and the islands floating over it — a milestone lands below
+     the caption, and the pinned circle keeps clear of whatever floats there. */
+  const [room, setRoom] = useState<Room | null>(null);
+  const measureRoom = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const origin = el.getBoundingClientRect();
+    const boxOf = (node: HTMLElement | null): Box | undefined => {
+      if (!node) return undefined;
+      const r = node.getBoundingClientRect();
+      if (!r.width || !r.height) return undefined;
+      return {
+        left: r.left - origin.left,
+        top: r.top - origin.top,
+        right: r.right - origin.left,
+        bottom: r.bottom - origin.top,
+      };
+    };
+    const head = boxOf(headRef.current);
+    const next: Room = {
+      w: el.clientWidth,
+      h: el.clientHeight,
+      head,
+      chrome: [head, boxOf(toolsRef.current)].filter(
+        (b): b is Box => Boolean(b)
+      ),
+    };
+    setRoom((prev) =>
+      prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next
+    );
+  }, []);
+
+  /** The open part of the canvas: not under the dock or the inspector. */
+  const openArea = useMemo<Box | null>(() => {
+    if (!room) return null;
+    return {
+      left: inset?.left ?? 0,
+      right: room.w - (inset?.right ?? 0),
+      top: 0,
+      bottom: room.h - (inset?.bottom ?? 0),
+    };
+  }, [room, inset?.left, inset?.right, inset?.bottom]);
+
+  /** Where a milestone lands: in from the left, and below the caption. */
+  const landing = useMemo(() => {
+    if (!room || !openArea) return null;
+    return {
+      left: openArea.left + LANDING,
+      top: Math.max(LANDING, (room.head?.bottom ?? 0) + 20),
+      right: openArea.right - LANDING,
+      bottom: openArea.bottom - LANDING,
+    };
+  }, [room, openArea]);
+
+  /* ---- sliding --------------------------------------------------------- */
+
+  /* Read by the slide, which starts from wherever the view is at that moment
+     rather than from the render that created the handler. */
+  const viewportRef = useRef(viewport);
+  useEffect(() => {
+    viewportRef.current = viewport;
+  });
+
+  const slideRaf = useRef<number | null>(null);
+  const [sliding, setSliding] = useState(false);
+
+  const stopSlide = useCallback(() => {
+    if (slideRaf.current === null) return;
+    cancelAnimationFrame(slideRaf.current);
+    slideRaf.current = null;
+    setSliding(false);
+  }, []);
+  useEffect(() => stopSlide, [stopSlide]);
+
+  /**
+   * Glide to a viewport rather than cut to it.
+   *
+   * The point of the slide is that you watch the plan carry on to the next
+   * milestone — a cut would land you somewhere new with no sense of which way
+   * you went. Longer distances take a little longer, up to a ceiling.
+   */
+  const slideTo = useCallback(
+    (to: Viewport) => {
+      stopSlide();
+      const from = viewportRef.current;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setViewport(to);
+        return;
+      }
+      const distance = Math.hypot(to.x - from.x, to.y - from.y);
+      const duration = Math.min(760, 320 + distance * 0.16);
+      const start = performance.now();
+      setSliding(true);
+      const step = (now: number) => {
+        const t = Math.min((now - start) / duration, 1);
+        const e = easeInOut(t);
+        setViewport({
+          x: from.x + (to.x - from.x) * e,
+          y: from.y + (to.y - from.y) * e,
+          zoom: from.zoom + (to.zoom - from.zoom) * e,
+        });
+        if (t < 1) {
+          slideRaf.current = requestAnimationFrame(step);
+        } else {
+          slideRaf.current = null;
+          setSliding(false);
+        }
+      };
+      slideRaf.current = requestAnimationFrame(step);
+    },
+    [stopSlide]
+  );
+
+  /**
+   * The viewport with a milestone in its place: its tree in from the left of
+   * the open area, and — unless the row being read should be kept — its card
+   * just below the caption.
+   */
+  const viewOf = useCallback(
+    (milestoneId: string, from: Viewport, keepRow = false): Viewport | null => {
+      const frame = frames.find((f) => f.id === milestoneId);
+      if (!frame || !landing) return null;
+      const z = from.zoom;
+      return {
+        x: landing.left - frame.left * z,
+        y: keepRow ? from.y : landing.top,
+        zoom: z,
+      };
+    },
+    [frames, landing]
+  );
+
+  /**
+   * Why a milestone cannot be entered yet, or nothing when it can.
+   *
+   * A milestone is entered once its gate is open — the work it waits on is
+   * finished. In the plan's own order that is the milestone before it, so the
+   * way on opens when the milestone you are in is done, and not before.
+   */
+  const blockedReason = useCallback(
+    (milestoneId: string): string | null => {
+      const node = tree.nodes.get(milestoneId);
+      if (!node || node.state !== 'locked') return null;
+      if (!node.waitsOn) return 'That milestone is still locked.';
+      const left = counted(node.waitsOn.remaining, { one: 'task', other: 'tasks' });
+      return `Finish ${joinTitles(node.waitsOn.titles)} first · ${left} left`;
+    },
+    [tree]
+  );
+
+  /** Bring a milestone into focus, and slide over to it — if it can be entered. */
+  const focusOn = useCallback(
+    (milestoneId: string, keepRow = false) => {
+      const blocked = blockedReason(milestoneId);
+      if (blocked) {
+        say(blocked);
+        return;
+      }
+      setPicked({ key: planKey, id: milestoneId });
+      const to = viewOf(milestoneId, viewportRef.current, keepRow);
+      if (to) slideTo(to);
+    },
+    [blockedReason, say, planKey, viewOf, slideTo]
+  );
 
   /* ---- framing -------------------------------------------------------- */
 
-  /**
-   * The viewport is computed here rather than delegated to fitView, because the
-   * fit has to respect the inspector: framing a roadmap into the full width
-   * parks half of it under an open panel.
-   */
-  const fit = useCallback(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const b = graphBounds(projected.nodes);
-    const pad = el.clientWidth < 640 ? 20 : 72;
-    const right = inset?.right ?? 0;
-    const left = inset?.left ?? 0;
-    const bottom = inset?.bottom ?? 0;
-    const w = el.clientWidth - pad * 2 - right - left;
-    const h = el.clientHeight - pad * 2 - bottom;
-    if (w <= 0 || h <= 0) return;
-    const zoom = Math.max(Math.min(w / b.w, h / b.h, 1), FIT_MIN_ZOOM);
-    /* Centre the drawing in the space it has — but only when it fits.
-       Once the zoom floor has clamped, the drawing is wider than the frame and
-       half of `w - b.w * zoom` is negative, which slid the whole graph back
-       underneath the dock it was just given room to clear. Overflow goes to
-       the right and the bottom, where panning can reach it. */
-    setViewport({
-      x: left + pad + Math.max(0, (w - b.w * zoom) / 2) - b.x * zoom,
-      y: pad + Math.max(0, (h - b.h * zoom) / 2) - b.y * zoom,
-      zoom,
-    });
-  }, [projected.nodes, inset?.right, inset?.left, inset?.bottom]);
+  const frame = useCallback(
+    (mode: 'fit' | 'open') => {
+      if (!landing) return;
+      const w = landing.right - landing.left;
+      const h = landing.bottom - landing.top;
+      if (w <= 0 || h <= 0) return;
 
-  /* Frame on mount and whenever the roadmap itself gains or loses a phase.
-
-     This used to key on the total node count so that a sub-graph could not be
-     created off-screen — back when sub-graphs appeared on their own, as the
-     result of asking an agent to break an action down. Unfolding is a deliberate
-     click on a specific card now, and that card is on screen by definition, so
-     reframing the whole drawing in response would take the viewport away from
-     the person at the exact moment they were drilling into it. Not keyed on the
-     graph either, because completing a task must not yank the view mid-read. */
-  const phaseCount = graph.phases.length;
-  useEffect(() => {
-    const raf = requestAnimationFrame(fit);
-    return () => cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phaseCount]);
-
-  /* The container's size, not the window's.
-
-     `window.resize` covers the workspace, where the canvas is the viewport. It
-     does not cover a canvas living in a column of someone else's height — the
-     intake band opening on a phone, or a split column reflowing — because none
-     of those fire a window resize. A drawing framed for a size it no longer
-     has is off-centre at best and off-screen at worst. */
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() => fit());
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [fit]);
-
-  /**
-   * Keep the selected phase out from under the inspector.
-   *
-   * Selecting a node opens a panel over the right of the canvas, and the node
-   * you just clicked is very often what it covers. Rather than reframing the
-   * whole drawing, this slides the viewport the minimum distance that brings
-   * the node back into the clear.
-   */
-  useEffect(() => {
-    const el = containerRef.current;
-    const right = inset?.right ?? 0;
-    const bottom = inset?.bottom ?? 0;
-    const leftInset = inset?.left ?? 0;
-    if (!el || !selectedPhaseId || (right <= 0 && bottom <= 0 && leftInset <= 0)) return;
-
-    const node = projected.nodes.find((n) => n.id === selectedPhaseId);
-    if (!node) return;
-
-    setViewport((v) => {
-      let { x, y } = v;
-
-      if (right > 0 || leftInset > 0) {
-        const nodeLeft = node.position.x * v.zoom + v.x;
-        const nodeRight = nodeLeft + node.width * v.zoom;
-        const min = leftInset + 24;
-        const max = el.clientWidth - right - 24;
-        if (nodeRight > max) x += max - nodeRight;
-        else if (nodeLeft < min) x += min - nodeLeft;
-      }
-
-      // The sheet takes the bottom of a phone, and the node that opened it is
-      // usually exactly what it covers.
-      if (bottom > 0) {
-        const top = node.position.y * v.zoom + v.y;
-        const nodeBottom = top + node.height * v.zoom;
-        const limit = el.clientHeight - bottom - 16;
-        if (nodeBottom > limit) y += limit - nodeBottom;
-        else if (top < 16) y += 16 - top;
-      }
-
-      return x === v.x && y === v.y ? v : { ...v, x, y };
-    });
-  }, [selectedPhaseId, inset?.right, inset?.bottom, inset?.left, projected.nodes]);
-
-  const nudgeZoom = useCallback(
-    (factor: number) => {
-      const el = containerRef.current;
-      if (!el) return;
-      const cx = ((inset?.left ?? 0) + el.clientWidth - (inset?.right ?? 0)) / 2;
-      const cy = (el.clientHeight - (inset?.bottom ?? 0)) / 2;
-      setViewport((v) => {
-        const zoom = Math.min(1.6, Math.max(0.3, v.zoom * factor));
-        // Zoom about the centre of the visible frame, not the origin.
-        return {
-          x: cx - ((cx - v.x) / v.zoom) * zoom,
-          y: cy - ((cy - v.y) / v.zoom) * zoom,
+      if (mode === 'fit') {
+        const across = extent.right - extent.left;
+        const down = extent.bottom - extent.top;
+        const zoom = Math.max(Math.min(w / across, h / down, 1), MIN_ZOOM);
+        setViewport({
+          x: landing.left - extent.left * zoom,
+          y: landing.top - extent.top * zoom,
           zoom,
-        };
-      });
-    },
-    [inset?.left, inset?.right, inset?.bottom]
-  );
-
-  /* ---- editing -------------------------------------------------------- */
-
-  const dependencies = graph.dependencies;
-
-  /** Rejected at the drop, so an impossible wire is never drawn. */
-  const isValidConnection = useCallback(
-    (connection: Connection | Edge) => {
-      const { source, target } = connection;
-      if (!source || !target || source === target) return false;
-      if (dependencies.some((d) => d.fromId === source && d.toId === target)) {
-        return false;
-      }
-      return !wouldCycle(dependencies, source, target);
-    },
-    [dependencies]
-  );
-
-  const handleConnect = useCallback(
-    (connection: Connection) => {
-      const { source, target } = connection;
-      if (!source || !target || !onConnectPhases) return;
-      if (!isValidConnection(connection)) {
-        say('That connection would loop the roadmap back on itself.');
-        return;
-      }
-      onConnectPhases(source, target);
-    },
-    [isValidConnection, onConnectPhases, say]
-  );
-
-  /**
-   * Letting go over empty canvas makes a phase there.
-   *
-   * The gesture a node editor teaches: pull a wire out of a node, drop it on
-   * nothing, and the thing you were about to connect to gets created already
-   * wired. Without it, adding a phase means finding a button and then drawing
-   * the connection as a second step.
-   */
-  const handleConnectEnd: OnConnectEnd = useCallback(
-    (event, connectionState) => {
-      if (!onCreatePhase) return;
-      if (connectionState.isValid) return;
-
-      const fromId = connectionState.fromNode?.id;
-      if (!fromId) return;
-
-      /* Only empty canvas makes a phase.
-         A wire released over an existing card is someone aiming at that card
-         and missing its port by a few pixels — spawning a new phase on top of
-         the one they were pointing at is the worst possible reading of the
-         gesture. Say why the connection was refused instead, and if the target
-         was simply missed, leave the drawing untouched. */
-      const toId = connectionState.toNode?.id;
-      if (toId) {
-        if (toId === fromId) return;
-        say(
-          dependencies.some((d) => d.fromId === fromId && d.toId === toId)
-            ? 'Those phases are already connected.'
-            : 'That connection would loop the roadmap back on itself.'
-        );
+        });
         return;
       }
 
-      const el = containerRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const point = 'changedTouches' in event ? event.changedTouches[0] : event;
-      const clientX = (point as { clientX: number }).clientX;
-      const clientY = (point as { clientY: number }).clientY;
-
-      // Screen back to canvas coordinates, then offset so the new node lands
-      // centred on the pointer rather than hanging off its bottom-right.
-      const x = (clientX - rect.left - viewport.x) / viewport.zoom - NODE_W / 2;
-      const y = (clientY - rect.top - viewport.y) / viewport.zoom - 60;
-      onCreatePhase({ x, y }, fromId);
+      /* Opening lands on the milestone in focus, at a size where its whole
+         width reads and the next one peeks in beside it — blurred, but there,
+         so the plan visibly goes on. */
+      const focus = frames.find((f) => f.id === focusMilestone) ?? frames[0];
+      if (!focus) return;
+      const zoom = Math.min(
+        Math.max(w / (focus.right - focus.left + PEEK), OPEN_MIN_ZOOM),
+        READING_ZOOM
+      );
+      let y = landing.top;
+      // A long milestone opens on the row holding `Now`, not above it.
+      const now = nowAt ? placement.get(nowAt) : undefined;
+      if (now && milestoneOf(tree, nowAt) === focus.id) {
+        const kind = tree.nodes.get(nowAt!)!.kind;
+        const foot = (now.y + SIZE[kind].h) * zoom + y;
+        if (foot > landing.bottom) {
+          y = landing.top + h / 2 - (now.y + SIZE[kind].h / 2) * zoom;
+        }
+      }
+      setViewport({ x: landing.left - focus.left * zoom, y, zoom });
     },
-    [dependencies, onCreatePhase, say, viewport]
+    [landing, extent, frames, focusMilestone, nowAt, placement, tree]
   );
 
-  const handleNodeDragStop: OnNodeDrag<Node> = useCallback(
-    (_event, node) => {
-      // Task nodes are positioned relative to their phase, so only a phase
-      // drag is a position anyone meant to save.
-      if (node.type !== 'phase') return;
-      // React Flow has already put it here; tell the motion cache so the next
-      // projection does not animate it back from where it started.
-      motion.settle(node.id, node.position);
-      onMovePhase?.(node.id, Math.round(node.position.x), Math.round(node.position.y));
-    },
-    [motion, onMovePhase]
-  );
+  const fit = useCallback(() => frame('fit'), [frame]);
 
-  /* The cut button lives inside an edge React Flow instantiates itself, so
-     there is no parent in that tree to pass a callback to. It raises an event
-     instead, and the canvas listens for it here. */
-  /* The unfold buttons live inside nodes React Flow instantiates itself, so
-     there is no parent in that tree to pass a callback to. They raise an event
-     and the canvas listens for it here — the same arrangement the gate's cut
-     button uses. */
+  /* The latest `frame`, for callers that must not re-subscribe on every
+     projection — the resize observer, and the reframe after fold-all. */
+  const frameRef = useRef(frame);
+  useEffect(() => {
+    frameRef.current = frame;
+  });
+
+  /* How the plan was last framed, so a container resize repeats that rather
+     than replacing it. */
+  const framedAs = useRef<'fit' | 'open'>('open');
+
+  /** Set by fold-all and unfold-all, which change the plan too much to leave the view where it was. */
+  const reframe = useRef(false);
+
+  useEffect(() => {
+    setNodes(projected.nodes);
+    if (reframe.current) {
+      reframe.current = false;
+      framedAs.current = 'open';
+      requestAnimationFrame(() => frameRef.current('open'));
+    }
+  }, [projected.nodes, setNodes]);
+
+  /* Reframed when the plan itself changes — another goal, or nodes added or
+     removed — and once the room has first been measured. */
+  const planShape = `${planKey}:${tree.order.length}:${room ? 'measured' : 'unmeasured'}`;
+  useEffect(() => {
+    framedAs.current = 'open';
+    const raf = requestAnimationFrame(() => frameRef.current('open'));
+    return () => cancelAnimationFrame(raf);
+  }, [planShape]);
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ id: string; kind: 'phase' | 'task' }>)
-        .detail;
-      if (!detail) return;
-      setExpanded((prev) => {
-        if (detail.kind === 'task') {
-          const tasks = new Set(prev.tasks);
-          if (!tasks.delete(detail.id)) tasks.add(detail.id);
-          return { ...prev, tasks };
-        }
-        const phases = new Set(prev.phases);
-        if (phases.add(detail.id) && !prev.phases.has(detail.id)) {
-          return { ...prev, phases };
-        }
-        /* Folding a phase closes whatever was open inside it. Leaving those
-           task ids behind would reopen the phase later already drilled two
-           levels deep, which is not where anyone left it. */
-        phases.delete(detail.id);
-        const owned = new Set(
-          graph.phases
-            .find((p) => p.milestone.id === detail.id)
-            ?.milestone.tasks?.map((t) => t.id) ?? []
-        );
-        const tasks = new Set([...prev.tasks].filter((id) => !owned.has(id)));
-        return { phases, tasks };
-      });
-    };
-    el.addEventListener('rc:unfold', handler);
-    return () => el.removeEventListener('rc:unfold', handler);
-  }, [graph.phases]);
+    let size = `${el.clientWidth}x${el.clientHeight}`;
+    const observer = new ResizeObserver(() => {
+      measureRoom();
+      // Observing fires once on attach; only a real change is a resize.
+      const next = `${el.clientWidth}x${el.clientHeight}`;
+      if (next === size) return;
+      size = next;
+      requestAnimationFrame(() => frameRef.current(framedAs.current));
+    });
+    for (const node of [el, headRef.current, toolsRef.current]) {
+      if (node) observer.observe(node);
+    }
+    measureRoom();
+    return () => observer.disconnect();
+  }, [measureRoom]);
+
+  /* The inspector covers most of one side. A node selected under it is panned
+     just far enough to sit in the part of the canvas still showing. */
+  useEffect(() => {
+    const el = containerRef.current;
+    const at = selectedPhaseId ? placement.get(selectedPhaseId) : undefined;
+    const node = selectedPhaseId ? tree.nodes.get(selectedPhaseId) : undefined;
+    if (!el || !at || !node) return;
+    const { w, h } = SIZE[node.kind];
+    const margin = 24;
+    const minX = (inset?.left ?? 0) + margin;
+    const maxX = el.clientWidth - (inset?.right ?? 0) - margin;
+    const minY = margin;
+    const maxY = el.clientHeight - (inset?.bottom ?? 0) - margin;
+    setViewport((v) => {
+      const sx = at.x * v.zoom + v.x;
+      const sy = at.y * v.zoom + v.y;
+      let dx = 0;
+      let dy = 0;
+      if (sx + w * v.zoom > maxX) dx = maxX - (sx + w * v.zoom);
+      if (sx + dx < minX) dx = minX - sx;
+      if (sy + h * v.zoom > maxY) dy = maxY - (sy + h * v.zoom);
+      if (sy + dy < minY) dy = minY - sy;
+      return dx || dy ? { ...v, x: v.x + dx, y: v.y + dy } : v;
+    });
+    // Deliberately not on `placement`: chasing the selection on every layout
+    // change would fight the person.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPhaseId, inset?.left, inset?.right, inset?.bottom]);
+
+  const nudgeZoom = useCallback((factor: number) => {
+    setViewport((v) => ({
+      ...v,
+      zoom: Math.min(Math.max(v.zoom * factor, MIN_ZOOM), MAX_ZOOM),
+    }));
+  }, []);
+
+  /* ---- folding, as gestures -------------------------------------------- */
+
+  const toggle = useCallback(
+    (id: string) => {
+      const node = tree.nodes.get(id);
+      if (!node || node.kind === 'roadmap' || !node.childIds.length) return;
+      setFolded([[id, !isFolded(id)]]);
+    },
+    [tree, isFolded, setFolded]
+  );
+
+  const unfoldAll = useCallback(() => {
+    reframe.current = true;
+    setFolded(
+      tree.order
+        .filter((id) => id !== ROOT_ID && tree.nodes.get(id)!.childIds.length)
+        .map((id) => [id, false])
+    );
+  }, [tree, setFolded]);
+
+  /** Every milestone folded to its card — the plan at a glance, in a row. */
+  const foldToMilestones = useCallback(() => {
+    reframe.current = true;
+    setFolded(
+      (tree.nodes.get(ROOT_ID)?.childIds ?? []).map((id) => [id, true])
+    );
+  }, [tree, setFolded]);
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el || !onDisconnectPhases) return;
+    if (!el) return;
     const handler = (event: Event) => {
       const id = (event as CustomEvent<{ id: string }>).detail?.id;
-      const edge = projected.edges.find((e) => e.id === id);
-      if (edge) onDisconnectPhases(edge.source, edge.target);
+      if (id) toggle(id);
     };
-    el.addEventListener('rc:cut-gate', handler);
-    return () => el.removeEventListener('rc:cut-gate', handler);
-  }, [onDisconnectPhases, projected.edges]);
+    el.addEventListener('rc:toggle', handler);
+    return () => el.removeEventListener('rc:toggle', handler);
+  }, [toggle]);
 
-  /* ---- pointer and keyboard ------------------------------------------- */
+  /* ---- editing --------------------------------------------------------- */
 
-  /** The phase a node belongs to — itself for a phase, its owner for a task. */
-  const phaseOf = useCallback(
-    (nodeId: string): string | null => {
-      if (graph.phases.some((p) => p.milestone.id === nodeId)) return nodeId;
-      const owner = graph.phases.find((p) =>
-        (p.milestone.tasks || []).some(
-          (t) => t.id === nodeId || (t.subtasks || []).some((sub) => sub.id === nodeId)
-        )
-      );
-      return owner?.milestone.id ?? null;
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !onRenameNode) return;
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; title: string }>).detail;
+      setRenaming(null);
+      if (!detail) return;
+      const node = tree.nodes.get(detail.id);
+      if (node && detail.title !== node.title) {
+        onRenameNode(node.kind, detail.id, detail.title);
+      }
+    };
+    el.addEventListener('rc:rename-commit', handler);
+    return () => el.removeEventListener('rc:rename-commit', handler);
+  }, [tree, onRenameNode]);
+
+  /** Everything drawn under a node, which travels with it when it is dragged. */
+  const drawnBelow = useCallback(
+    (id: string): string[] => {
+      const out: string[] = [];
+      const stack = [...(tree.nodes.get(id)?.childIds ?? [])];
+      while (stack.length) {
+        const next = stack.pop()!;
+        if (!visible.has(next)) continue;
+        out.push(next);
+        stack.push(...(tree.nodes.get(next)?.childIds ?? []));
+      }
+      return out;
     },
-    [graph.phases]
+    [tree, visible]
   );
 
-  /* A task node opens the phase that owns it. The sheet is where task detail
-     lives, so clicking a step on the canvas takes you to the place that can
-     actually show and change it, rather than selecting a node with no panel. */
+  /* A task carries its steps with it while it is dragged, so what is being
+     moved reads as the whole branch rather than a card torn off its children. */
+  const handleNodeDrag: OnNodeDrag<Node> = useCallback(
+    (_event, node) => {
+      const home = placement.get(node.id);
+      if (!home) return;
+      const moving = new Set(drawnBelow(node.id));
+      if (!moving.size) return;
+      const dx = node.position.x - home.x;
+      const dy = node.position.y - home.y;
+      setNodes((current) =>
+        current.map((n) => {
+          const at = moving.has(n.id) ? placement.get(n.id) : undefined;
+          return at ? { ...n, position: { x: at.x + dx, y: at.y + dy } } : n;
+        })
+      );
+    },
+    [drawnBelow, placement, setNodes]
+  );
+
+  /**
+   * Dropping a task or step among its siblings rewrites their order. Both
+   * hang down a rail, so the drop is ranked by height against the siblings'
+   * centres, the parent is renumbered, and the layout puts it in place.
+   */
+  const handleNodeDragStop: OnNodeDrag<Node> = useCallback(
+    (_event, node) => {
+      const moved = tree.nodes.get(node.id);
+      const parent = moved?.parentId ? tree.nodes.get(moved.parentId) : undefined;
+      if (!onReorderNodes || !moved || !parent) return;
+      const half = SIZE[moved.kind].h / 2;
+      const ordered = parent.childIds
+        .map((id) => ({
+          id,
+          y: (id === node.id ? node.position.y : placement.get(id)?.y ?? 0) + half,
+        }))
+        .sort((a, b) => a.y - b.y)
+        .map((n) => n.id);
+      if (ordered.join() !== parent.childIds.join()) {
+        onReorderNodes(moved.kind, parent.id, ordered);
+      } else {
+        // Snap it home: the layout is the source of truth for position.
+        setNodes(projected.nodes);
+      }
+    },
+    [tree, onReorderNodes, placement, projected.nodes, setNodes]
+  );
+
+  /* ---- pointer --------------------------------------------------------- */
+
+  /* Clicking a card selects it, and brings its milestone into focus — sliding
+     over only as far as it takes to show that tree, and keeping the row you
+     clicked on where it was. A locked milestone stays blurred: selecting one
+     of its cards says why rather than entering it. */
   const handleNodeClick: NodeMouseHandler = useCallback(
     (_event, node) => {
       setMenu(null);
-      onSelectPhase(phaseOf(node.id));
+      const milestone = milestoneOf(tree, node.id);
+      if (focusBlur && milestone && milestone !== focusMilestone) {
+        /* Not selected either: selecting opens the milestone's sheet and pans
+           the canvas over to it, which is going there by another door. */
+        const blocked = blockedReason(milestone);
+        if (blocked) {
+          say(blocked);
+          return;
+        }
+        onSelectPhase(node.id);
+        focusOn(milestone, true);
+        return;
+      }
+      onSelectPhase(node.id);
     },
-    [onSelectPhase, phaseOf]
+    [onSelectPhase, tree, focusBlur, focusMilestone, blockedReason, say, focusOn]
   );
 
   const handleNodeDoubleClick: NodeMouseHandler = useCallback(
-    (_event, node) => {
-      const phaseId = phaseOf(node.id);
-      if (phaseId) onOpenPhase?.(phaseId);
-    },
-    [onOpenPhase, phaseOf]
+    (_event, node) => toggle(node.id),
+    [toggle]
   );
 
   const handleNodeContextMenu: NodeMouseHandler = useCallback(
     (event, node) => {
-      // Only phases have a menu: rename and delete are phase operations, and
-      // a task's own controls live in the sheet.
-      if (!editable || node.type !== 'phase') return;
+      if (!editable) return;
       event.preventDefault();
       const rect = containerRef.current?.getBoundingClientRect();
-      if (!rect) return;
+      if (!rect || !tree.nodes.has(node.id)) return;
+      /* The menu alone, without selecting: selecting a milestone opens it in
+         the milestone view, which would cover the menu it was opened with. */
       setMenu({
-        phaseId: node.id,
+        id: node.id,
         x: event.clientX - rect.left,
         y: event.clientY - rect.top,
       });
-      onSelectPhase(node.id);
+      setConfirmingDelete(false);
     },
-    [editable, onSelectPhase]
+    [tree, editable]
   );
 
+  /* Only a deselect: focus stays where it is, so a stray click on empty canvas
+     does not throw the view back to another milestone. */
   const handlePaneClick = useCallback(() => {
     setMenu(null);
+    setRenaming(null);
     onSelectPhase(null);
   }, [onSelectPhase]);
+
+  /** Add a milestone: at the end of the plan, or gated after the one given. */
+  const addMilestone = useCallback(
+    (from: TreeNode | undefined) => {
+      if (!onCreateNode) return;
+      setMenu(null);
+      onCreateNode('milestone', from?.kind === 'milestone' ? from.id : undefined);
+    },
+    [onCreateNode]
+  );
+
+  /* ---- keyboard -------------------------------------------------------- */
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      // Never steal a key from something being typed into.
       if (
         target &&
         (target.isContentEditable ||
@@ -573,122 +861,152 @@ export const RoadmapCanvas: React.FC<RoadmapCanvasProps> = ({
       ) {
         return;
       }
-      /* Nor from the sheet. It owns its own Escape and Tab, and a nudge key
-         pressed while its buttons have focus would move a phase nobody is
-         looking at, behind a scrim. */
-      if (target?.closest('.rc-sheet-layer')) return;
+      if (suspended) return;
 
       if (event.key === 'Escape') {
-        if (menu) {
-          setMenu(null);
-          return;
+        if (menu) return setMenu(null);
+        if (renaming) return setRenaming(null);
+        if (selectedPhaseId) return onSelectPhase(null);
+        // Nothing left to close: back to the milestone holding `Now`.
+        if (pickedId && nowMilestone && pickedId !== nowMilestone) {
+          setPicked(null);
+          const to = viewOf(nowMilestone, viewportRef.current);
+          if (to) slideTo(to);
         }
-        if (selectedPhaseId) onSelectPhase(null);
         return;
       }
 
-      if ((event.metaKey || event.ctrlKey) && event.key === '0') {
+      const act = (id: ActionId) => matchesBinding(event, keymap[id]);
+
+      if (act('fitView')) {
         event.preventDefault();
-        fit();
-        return;
+        framedAs.current = 'fit';
+        return fit();
       }
-      if ((event.metaKey || event.ctrlKey) && (event.key === '=' || event.key === '+')) {
+      if (act('zoomIn')) {
         event.preventDefault();
-        nudgeZoom(1.2);
-        return;
+        return nudgeZoom(1.2);
       }
-      if ((event.metaKey || event.ctrlKey) && event.key === '-') {
+      if (act('zoomOut')) {
         event.preventDefault();
-        nudgeZoom(1 / 1.2);
-        return;
+        return nudgeZoom(1 / 1.2);
+      }
+      if (act('expandAll')) {
+        event.preventDefault();
+        return unfoldAll();
+      }
+      if (act('collapseAll')) {
+        event.preventDefault();
+        return foldToMilestones();
       }
 
-      if (!editable || !selectedPhaseId) return;
+      const node = selectedPhaseId ? tree.nodes.get(selectedPhaseId) : undefined;
+      if (!node) return;
 
-      // Arrow keys nudge the selected phase — the only way to place a node
-      // precisely without a pointer, and the only way at all on a keyboard.
-      const step = event.shiftKey ? 40 : 8;
-      const delta =
-        event.key === 'ArrowLeft'
-          ? [-step, 0]
-          : event.key === 'ArrowRight'
-            ? [step, 0]
-            : event.key === 'ArrowUp'
-              ? [0, -step]
-              : event.key === 'ArrowDown'
-                ? [0, step]
-                : null;
-      if (delta) {
+      if (act('openPhase')) {
         event.preventDefault();
-        const node = projected.nodes.find(
-          (n) => n.id === selectedPhaseId && n.type === 'phase'
-        );
-        if (node) {
-          onMovePhase?.(
-            selectedPhaseId,
-            Math.round(node.position.x + delta[0]),
-            Math.round(node.position.y + delta[1])
-          );
-        }
+        return toggle(node.id);
+      }
+      if (!editable) return;
+      if (act('branchPhase') && onCreateNode && node.kind === 'milestone') {
+        event.preventDefault();
+        return addMilestone(node);
+      }
+      if (act('deletePhase') && onDeleteNode && node.kind !== 'roadmap') {
+        event.preventDefault();
+        return onDeleteNode(node.kind, node.id);
       }
     };
 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
+    addMilestone,
     editable,
     fit,
+    foldToMilestones,
+    keymap,
     menu,
+    nowMilestone,
     nudgeZoom,
-    onMovePhase,
+    onCreateNode,
+    onDeleteNode,
     onSelectPhase,
-    projected.nodes,
+    pickedId,
+    renaming,
     selectedPhaseId,
+    slideTo,
+    suspended,
+    toggle,
+    tree,
+    unfoldAll,
+    viewOf,
   ]);
 
-  const menuPhase = menu
-    ? graph.phases.find((p) => p.milestone.id === menu.phaseId)
-    : null;
+  /* ---- the menu -------------------------------------------------------- */
+
+  const menuNode = menu ? tree.nodes.get(menu.id) ?? null : null;
+
+  /* The gates, editable from the milestone they hold back — "what does this
+     start after" is asked of the milestone itself, the one place the answer
+     is about. */
+  const gateChoices = useMemo(() => {
+    if (!menuNode || menuNode.kind !== 'milestone') return [];
+    if (!onConnectPhases || !onDisconnectPhases) return [];
+    const pairs = graph.dependencies;
+    return (tree.nodes.get(ROOT_ID)?.childIds ?? [])
+      .filter((id) => id !== menuNode.id)
+      .map((id) => {
+        const gate = pairs.find((d) => d.fromId === id && d.toId === menuNode.id);
+        return {
+          id,
+          title: tree.nodes.get(id)?.title ?? '',
+          on: Boolean(gate),
+          fixed: Boolean(gate?.generated),
+          loops: !gate && wouldCycle(pairs, id, menuNode.id),
+        };
+      });
+  }, [menuNode, graph.dependencies, tree, onConnectPhases, onDisconnectPhases]);
+
+  const menuFolded = menuNode ? isFolded(menuNode.id) : false;
 
   return (
     <div
       className={`rc${fullBleed ? ' rc-full' : ''}${stretch ? ' rc-stretch' : ''}`}
       ref={containerRef}
+      /* A hand on the canvas takes over from a slide in progress. Listened for
+         here rather than through React Flow's move events, which also fire for
+         the slide's own viewport updates and would cancel it on its first
+         frame. */
+      onPointerDownCapture={stopSlide}
+      onWheelCapture={stopSlide}
     >
       <ReactFlow
         nodes={nodes}
-        edges={edges}
+        edges={projected.edges}
         onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodeClick={handleNodeClick}
         onNodeDoubleClick={handleNodeDoubleClick}
         onNodeContextMenu={handleNodeContextMenu}
+        onNodeDrag={handleNodeDrag}
         onNodeDragStop={handleNodeDragStop}
         onPaneClick={handlePaneClick}
-        onConnect={handleConnect}
-        onConnectEnd={handleConnectEnd}
-        isValidConnection={isValidConnection}
-        connectionLineComponent={GateConnectionLine}
         viewport={viewport}
         onViewportChange={setViewport}
-        minZoom={0.3}
-        maxZoom={1.6}
-        nodesDraggable={editable}
-        nodesConnectable={editable}
+        minZoom={MIN_ZOOM}
+        maxZoom={MAX_ZOOM}
+        nodesDraggable={reorderable}
+        nodesConnectable={false}
         elementsSelectable
-        edgesFocusable={editable}
+        edgesFocusable={false}
         proOptions={{ hideAttribution: true }}
         panOnScroll
         selectionOnDrag={false}
         zoomOnDoubleClick={false}
-        // Delete is handled here, with a confirmation. React Flow's own
-        // shortcut would take a phase and its tasks with no way back.
         deleteKeyCode={null}
       >
-        {/* The dot grid is what makes this read as a canvas rather than a
-            diagram pasted onto a page. */}
         <Background
           variant={BackgroundVariant.Dots}
           gap={20}
@@ -696,21 +1014,58 @@ export const RoadmapCanvas: React.FC<RoadmapCanvasProps> = ({
           color="var(--separator-strong)"
         />
 
-        {/* A minimap is dead weight on a roadmap that fits on screen. It earns
-            its corner once the drawing is bigger than the window. */}
-        {phaseCount >= MINIMAP_FROM && (
-          <MiniMap
-            className="rc-minimap"
-            pannable
-            zoomable
-            ariaLabel="Roadmap overview"
-            nodeColor="var(--separator-strong)"
-            maskColor="var(--rc-minimap-mask)"
+        {room && openArea && (
+          <NextMilestone
+            frames={frames}
+            viewport={viewport}
+            area={openArea}
+            chrome={room.chrome}
+            focusId={focusBlur ? focusMilestone : undefined}
+            titleOf={(id) => tree.nodes.get(id)?.title ?? ''}
+            away={sliding}
+            onNext={(id) => focusOn(id)}
+            onBlocked={say}
           />
         )}
 
+        <Panel position="top-left">
+          <div className="tn-head" ref={headRef}>
+            {caption}
+            {editable && onCreateNode && (
+              <button
+                type="button"
+                className="tn-add"
+                onClick={() => addMilestone(undefined)}
+                title="Add a milestone to the roadmap"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+                <span>milestone</span>
+              </button>
+            )}
+          </div>
+        </Panel>
+
         <Panel position="top-right">
-          <div className="rc-tools">
+          <div className="rc-tools" ref={toolsRef}>
+            <button
+              type="button"
+              className="rc-tool"
+              onClick={foldToMilestones}
+              aria-label="Fold to milestones"
+              title="Fold to milestones (⌘⇧U)"
+            >
+              <ChevronsDownUp className="h-4 w-4" aria-hidden />
+            </button>
+            <button
+              type="button"
+              className="rc-tool"
+              onClick={unfoldAll}
+              aria-label="Unfold everything"
+              title="Unfold everything (⌘⇧E)"
+            >
+              <ChevronsUpDown className="h-4 w-4" aria-hidden />
+            </button>
+            <span className="rc-tools-sep" aria-hidden />
             <button
               type="button"
               className="rc-tool"
@@ -734,8 +1089,11 @@ export const RoadmapCanvas: React.FC<RoadmapCanvasProps> = ({
             <button
               type="button"
               className="rc-tool"
-              onClick={fit}
-              aria-label="Fit the whole roadmap in view"
+              onClick={() => {
+                framedAs.current = 'fit';
+                fit();
+              }}
+              aria-label="Fit the roadmap in view"
               title="Fit to view (⌘0)"
             >
               <Maximize2 className="h-4 w-4" aria-hidden />
@@ -743,14 +1101,10 @@ export const RoadmapCanvas: React.FC<RoadmapCanvasProps> = ({
           </div>
         </Panel>
 
-        {caption && <Panel position="top-left">{caption}</Panel>}
-        {constraints && <Panel position="bottom-center">{constraints}</Panel>}
       </ReactFlow>
 
-      {menu && menuPhase && (
+      {menu && menuNode && (
         <>
-          {/* Closes the menu on the next click anywhere, including a click that
-              is about to land on the canvas behind it. */}
           <button
             type="button"
             className="rc-menu-scrim"
@@ -763,54 +1117,158 @@ export const RoadmapCanvas: React.FC<RoadmapCanvasProps> = ({
           />
           <div
             className="rc-menu"
-            style={{ left: menu.x, top: menu.y }}
+            style={{
+              left: menu.x,
+              top: menu.y,
+              maxHeight: `calc(100% - ${menu.y}px - 12px)`,
+            }}
             role="menu"
-            aria-label={menuPhase.milestone.title}
+            aria-label={menuNode.title}
           >
+            {menuNode.kind === 'milestone' && onOpenPhase && (
+              <button
+                type="button"
+                role="menuitem"
+                className="rc-menu-item"
+                onClick={() => {
+                  setMenu(null);
+                  onOpenPhase(menuNode.id);
+                }}
+              >
+                <Focus className="h-3.5 w-3.5" aria-hidden />
+                Open
+              </button>
+            )}
+            {menuNode.kind === 'milestone' && onCreateNode && (
+              <button
+                type="button"
+                role="menuitem"
+                className="rc-menu-item"
+                onClick={() => addMilestone(menuNode)}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+                Add milestone after
+              </button>
+            )}
+
+            {menuNode.childIds.length > 0 && (
+              <button
+                type="button"
+                role="menuitem"
+                className="rc-menu-item"
+                onClick={() => {
+                  setMenu(null);
+                  toggle(menuNode.id);
+                }}
+              >
+                {menuFolded ? (
+                  <ChevronsUpDown className="h-3.5 w-3.5" aria-hidden />
+                ) : (
+                  <ChevronsDownUp className="h-3.5 w-3.5" aria-hidden />
+                )}
+                {menuFolded ? 'Unfold branch' : 'Fold branch'}
+              </button>
+            )}
+
             <button
               type="button"
               role="menuitem"
               className="rc-menu-item"
               onClick={() => {
                 setMenu(null);
-                onOpenPhase?.(menu.phaseId);
-              }}
-            >
-              <SquareArrowOutUpRight className="h-3.5 w-3.5" aria-hidden />
-              Open phase
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="rc-menu-item"
-              onClick={() => {
-                setMenu(null);
-                onRenamePhase?.(menu.phaseId);
+                setRenaming(menuNode.id);
               }}
             >
               <Pencil className="h-3.5 w-3.5" aria-hidden />
               Rename
             </button>
-            <span className="rc-menu-sep" aria-hidden />
-            <button
-              type="button"
-              role="menuitem"
-              className="rc-menu-item rc-menu-danger"
-              onClick={() => {
-                setMenu(null);
-                onDeletePhase?.(menu.phaseId);
-              }}
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden />
-              Delete phase
-            </button>
+
+            {gateChoices.length > 0 && (
+              <>
+                <span className="rc-menu-sep" aria-hidden />
+                <span className="rc-menu-label">Starts after</span>
+                {gateChoices.map((choice) => (
+                  <button
+                    key={choice.id}
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={choice.on}
+                    className="rc-menu-item rc-menu-check"
+                    disabled={choice.fixed || choice.loops}
+                    title={
+                      choice.fixed
+                        ? 'Part of the generated roadmap'
+                        : choice.loops
+                          ? 'That would loop the plan back on itself'
+                          : undefined
+                    }
+                    onClick={() => {
+                      if (choice.on) onDisconnectPhases?.(choice.id, menuNode.id);
+                      else onConnectPhases?.(choice.id, menuNode.id);
+                    }}
+                  >
+                    <span className="rc-menu-tick" aria-hidden>
+                      {choice.fixed ? (
+                        <Lock className="h-3 w-3" />
+                      ) : choice.on ? (
+                        <Check className="h-3 w-3" />
+                      ) : null}
+                    </span>
+                    <span className="truncate">{choice.title}</span>
+                  </button>
+                ))}
+              </>
+            )}
+
+            {onDeleteNode && (
+              <>
+                <span className="rc-menu-sep" aria-hidden />
+                {confirmingDelete && menuNode.kind === 'milestone' ? (
+                  <div className="rc-menu-confirm" role="alertdialog" aria-label="Delete milestone">
+                    <p>
+                      Delete <strong>{menuNode.title}</strong>
+                      {menuNode.childIds.length
+                        ? ` and its ${counted(menuNode.childIds.length, { one: 'task', other: 'tasks' })}`
+                        : ''}
+                      ? This can’t be undone.
+                    </p>
+                    <button
+                      type="button"
+                      className="rc-menu-item rc-menu-danger"
+                      autoFocus
+                      onClick={() => {
+                        setMenu(null);
+                        onDeleteNode(menuNode.kind, menuNode.id);
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                      Delete it
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="rc-menu-item rc-menu-danger"
+                    onClick={() => {
+                      if (menuNode.kind === 'milestone') return setConfirmingDelete(true);
+                      setMenu(null);
+                      onDeleteNode(menuNode.kind, menuNode.id);
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                    Delete {menuNode.kind}
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </>
       )}
 
-      {notice && (
+      {(notice ?? localNotice) && (
         <p className="rc-notice" role="status">
-          {notice}
+          {notice ?? localNotice}
         </p>
       )}
     </div>

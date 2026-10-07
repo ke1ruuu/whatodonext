@@ -1,0 +1,79 @@
+/* Connections inherit the settings window's typography and monochrome tokens. */
+.st-col { min-width: 0; }
+.st-rail-item { white-space: nowrap; }
+.st-connection { padding-block: 1.75rem; border-bottom: 1px solid var(--separator); }
+.st-connection-heading, .st-device-label { display: flex; align-items: center; gap: 0.875rem; }
+.st-connection-heading h3 { font-size: 1rem; font-weight: 600; }
+.st-connection-heading p, .st-detail { font-size: 0.8125rem; color: var(--fg-secondary); line-height: 1.6; }
+.st-detail { margin-block: 0.875rem; }
+.st-provider-icon { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border: 1px solid var(--separator-strong); border-radius: var(--r-md); flex: none; }
+.st-grow { flex: 1; min-width: 0; }
+.st-status { display: inline-flex; padding: 0.25rem 0.5rem; border-radius: var(--r-xs); background: var(--fill); color: var(--fg-secondary); font-size: 0.6875rem; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+.st-facts { display: grid; gap: 0.875rem; margin-block: 1.5rem; font-size: 0.8125rem; }
+.st-facts > div { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 1rem; }
+.st-facts dt { color: var(--fg-secondary); }
+.st-facts dd { overflow-wrap: anywhere; }
+.st-facts a { display: inline-flex; align-items: center; gap: 0.25rem; }
+.st-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 1rem; }
+.st-text-button { font-size: 0.8125rem; text-decoration: underline; text-underline-offset: 3px; padding-block: 0.375rem; }
+.st button:disabled { cursor: not-allowed; opacity: 0.5; }
+.st-note, .st-feedback { padding: 1rem; margin-top: 1.25rem; border-radius: var(--r-md); background: var(--fill); font-size: 0.8125rem; line-height: 1.6; }
+.st-note strong { font-weight: 600; }
+.st-note p { margin-top: 0.375rem; color: var(--fg-secondary); }
+.st-note a { text-decoration: underline; text-underline-offset: 3px; }
+.st-note code { overflow-wrap: anywhere; }
+.st-feedback[role="alert"] { border-left: 2px solid var(--fg); }
+.st-connect-form { margin-top: 1.25rem; }
+.st-connect-form > button { margin-top: 1rem; }
+.st-checkbox { display: flex; align-items: flex-start; gap: 0.625rem; font-size: 0.8125rem; line-height: 1.5; cursor: pointer; }
+.st-checkbox input, .st-inline-choice input { accent-color: var(--fg); width: 1rem; height: 1rem; flex: none; margin-top: 0.125rem; }
+.st-field-hint { font-size: 0.75rem; line-height: 1.6; color: var(--fg-secondary); margin-top: 0.5rem; }
+.st-setup-scope { border-top: 1px solid var(--separator); padding-top: 1.25rem; margin-top: 2rem; max-width: 65ch; color: var(--fg-secondary); font-size: 0.8125rem; line-height: 1.7; }
+.st-form-title { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.st-form-title h4 { font-size: 0.875rem; font-weight: 600; }
+.st-form-title > span { font-size: 0.75rem; color: var(--fg-secondary); }
+.st-field { display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.8125rem; font-weight: 500; min-width: 0; }
+.st-field input, .st-field select { width: 100%; min-width: 0; border: 1px solid var(--separator-strong); border-radius: var(--r-sm); padding: 0.625rem 0.75rem; background: var(--bg); color: var(--fg); font: inherit; font-weight: 400; }
+.st-field input::placeholder { color: var(--fg-tertiary); }
+.st-field select { min-height: 2.75rem; }
+.st-repo-picker, .st-profile-form { margin-top: 1.5rem; padding: 1.25rem; border: 1px solid var(--separator-strong); border-radius: var(--r-md); }
+.st-repo-picker > .st-field { margin-top: 1.25rem; }
+.st-repo-list { max-height: 20rem; overflow-y: auto; margin-block: 1rem; }
+.st-repo { padding: 0.75rem 0; border-bottom: 1px solid var(--separator); align-items: center; }
+.st-repo > span { flex: 1; overflow-wrap: anywhere; min-width: 0; }
+.st-repo small { color: var(--fg-secondary); font-size: 0.6875rem; }
+.st-setup { border-block: 1px solid var(--separator); margin-top: 1.75rem; }
+.st-setup summary { display: flex; align-items: center; gap: 0.625rem; padding-block: 1rem; cursor: pointer; font-size: 0.875rem; font-weight: 550; }
+.st-setup summary::after { content: '+'; margin-left: auto; font-size: 1rem; }
+.st-setup[open] summary::after { content: '−'; }
+.st-setup-body { padding-bottom: 1.5rem; }
+.st-setup-body > .st-detail:first-child { margin-top: 0; }
+.st-inline-choice { display: flex; gap: 1.5rem; margin-block: 1.25rem; border: 0; padding: 0; font-size: 0.8125rem; }
+.st-inline-choice legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.st-inline-choice label { display: inline-flex; gap: 0.5rem; align-items: center; cursor: pointer; }
+.st-command { display: flex; align-items: flex-start; gap: 0.75rem; padding: 1rem; border-radius: var(--r-sm); background: var(--bg-sunken); border: 1px solid var(--separator); }
+.st-command code { flex: 1; font-size: 0.75rem; line-height: 1.7; overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
+.st-command button { flex: none; padding: 0.375rem; border-radius: var(--r-xs); }
+.st-command button:hover { background: var(--fill-hover); }
+.st-pair-form { display: flex; align-items: flex-end; gap: 1rem; margin-top: 1.5rem; }
+.st-pair-form .st-field { max-width: 20rem; flex: 1; }
+.st-device-label { min-width: 0; }
+.st-device-label > svg { flex: none; }
+.st-device-label .st-row-label { overflow-wrap: anywhere; }
+.st-empty { padding: 2rem 0; font-size: 0.875rem; border-bottom: 1px solid var(--separator); }
+.st-empty p + p { font-size: 0.8125rem; color: var(--fg-secondary); margin-top: 0.5rem; }
+.st-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; border: 0; padding: 0; margin-top: 1.25rem; }
+.st-field-wide { grid-column: 1 / -1; }
+.st-projects { list-style: none; padding: 0; }
+.st-project { padding-block: 1.5rem; border-bottom: 1px solid var(--separator); }
+.st-path { font-size: 0.8125rem; line-height: 1.5; overflow-wrap: anywhere; margin-top: 1rem; }
+.st-destructive { color: var(--danger); }
+@media (max-width: 640px) {
+  .st-connection-heading { flex-wrap: wrap; }
+  .st-connection-heading > .st-status { margin-left: 3.625rem; }
+  .st-facts > div { grid-template-columns: 1fr; gap: 0.25rem; }
+  .st-form-grid { grid-template-columns: 1fr; }
+  .st-pair-form { align-items: stretch; flex-direction: column; }
+  .st-pair-form .st-field { max-width: none; }
+  .st-form-title { flex-wrap: wrap; }
+}

@@ -12,8 +12,8 @@ import {
   Volume2,
   VolumeX,
   Download,
-  Flame,
   Layers,
+  Settings,
   Sparkles,
   Zap,
 } from 'lucide-react';
@@ -25,7 +25,7 @@ interface CommandPaletteProps {
   onSelectGoal: (goalId: string) => void;
   onOpenPromptModal: () => void;
   onOpenFocusModal: () => void;
-  onOpenStatsModal: () => void;
+  onOpenSettings: () => void;
   onToggleDarkMode: () => void;
   isDarkMode: boolean;
   onToggleMute: () => void;
@@ -50,7 +50,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onSelectGoal,
   onOpenPromptModal,
   onOpenFocusModal,
-  onOpenStatsModal,
+  onOpenSettings,
   onToggleDarkMode,
   isDarkMode,
   onToggleMute,
@@ -110,13 +110,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       },
     },
     {
-      id: 'stats',
-      title: 'View Momentum & Activity Metrics',
-      category: 'Focus' as const,
-      icon: <Flame className="w-4 h-4 text-[var(--fg)]" />,
+      id: 'settings',
+      title: 'Open Settings & Keyboard Shortcuts',
+      category: 'System' as const,
+      icon: <Settings className="w-4 h-4 text-[var(--fg)]" />,
       action: () => {
         onClose();
-        onOpenStatsModal();
+        onOpenSettings();
       },
     },
     // Filters

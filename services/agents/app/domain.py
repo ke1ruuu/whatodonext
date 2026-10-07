@@ -33,6 +33,7 @@ from .categories import category_color
 from .models import (
     Goal,
     Milestone,
+    Phase,
     RoadmapOutput,
     RoadmapStep,
     TaskBreakdownOutput,
@@ -102,6 +103,26 @@ def build_goal(output: RoadmapOutput, *, original_prompt: str, target_days: int)
             )
         )
 
+    # Consecutive milestones sharing a label are one phase. Read off the
+    # sequence rather than collected into a dict, so a label that reappears
+    # later in the plan starts a new stretch instead of teleporting milestones
+    # backwards into the first one that used it.
+    phases: list[Phase] = []
+    for m_index, m_spec in enumerate(output.milestones):
+        label = (m_spec.phase or "").strip() or output.title
+        if phases and phases[-1].title == label:
+            phases[-1].milestoneIds.append(milestones[m_index].id)
+            continue
+        phases.append(
+            Phase(
+                id=generate_id(f"p{len(phases) + 1}"),
+                goalId=goal_id,
+                title=label,
+                order=len(phases),
+                milestoneIds=[milestones[m_index].id],
+            )
+        )
+
     return Goal(
         id=goal_id,
         title=output.title,
@@ -115,6 +136,7 @@ def build_goal(output: RoadmapOutput, *, original_prompt: str, target_days: int)
         color=category_color(output.category),
         whyStatement=output.why_statement,
         milestones=milestones,
+        phases=phases,
     )
 
 

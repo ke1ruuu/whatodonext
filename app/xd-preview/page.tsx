@@ -1,14 +1,12 @@
 'use client';
 /** Temporary harness: the canvas and its inspector without signing in. */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FilterOptions, Goal, Milestone, PhaseDependency, TaskItem } from '@/types';
+import { Goal, Milestone, PhaseDependency, TaskItem, TaskResource } from '@/types';
 import { buildWorkflowGraph } from '@/lib/workflowGraph';
 import { effectiveDependencies, wouldCycle } from '@/lib/phaseGraph';
 import { RoadmapCanvas } from '@/components/workflow/RoadmapCanvas';
-import { PhaseInspector } from '@/components/workflow/PhaseInspector';
+import { MilestoneView } from '@/components/workflow/MilestoneView';
 import { Dock } from '@/components/Dock';
-import { QuickFilterBar } from '@/components/QuickFilterBar';
-import type { Turn } from '@/components/workflow/TaskConversation';
 
 const P: [string, string[], number][] = [
   ['Schema & Auth Foundation', ['a', 'b', 'c'], 3],
@@ -28,6 +26,40 @@ const SHAPE: { minutes: number; energy: 'low' | 'medium' | 'high' }[] = [
   { minutes: 15, energy: 'medium' },
   { minutes: 45, energy: 'low' },
   { minutes: 30, energy: 'high' },
+];
+
+/** What the research agent would have found, on the task the harness promotes. */
+const LINKS: TaskResource[] = [
+  {
+    id: 'r1',
+    taskId: 't1-1',
+    title: 'Server Actions and Mutations',
+    url: 'https://nextjs.org/docs/app/getting-started/updating-data',
+    kind: 'doc',
+    source: 'nextjs.org',
+    why: 'The reference for the exact pattern this task is implementing.',
+    minutes: 12,
+  },
+  {
+    id: 'r2',
+    taskId: 't1-1',
+    title: 'Optimistic updates with useOptimistic',
+    url: 'https://react.dev/reference/react/useOptimistic',
+    kind: 'doc',
+    source: 'react.dev',
+    why: 'What the next task in this milestone depends on, worth reading first.',
+    minutes: 6,
+  },
+  {
+    id: 'r3',
+    taskId: 't1-1',
+    title: 'Building a full-stack app with the App Router',
+    url: 'https://www.youtube.com/watch?v=gSSsZReIFRk',
+    kind: 'video',
+    source: 'youtube.com',
+    why: 'A walkthrough of the same shape end to end, if reading is not landing.',
+    minutes: 43,
+  },
 ];
 
 /** Micro-step costs, rotated per task so no two actions fork the same way. */
@@ -70,6 +102,7 @@ const SEED: Goal = {
       context: 'deep_work' as const,
       isCompleted: ti < done,
       order: ti + 1,
+      resources: mi === 1 && ti === 1 ? LINKS : undefined,
       /* Every task carries its micro-steps, the way the generator now emits
          them. The harness has to match: with steps on one task only, the
          canvas's whole second level — the unfold, the fork, and the constraint
@@ -103,13 +136,18 @@ function dockBand(): number {
 export default function XD() {
   const [goal, setGoal] = useState<Goal>(SEED);
   const [sel, setSel] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  /* The milestone open in the focus view, and how far into it. */
+  const [open, setOpenState] = useState<string | null>(null);
+  const [nav, setNav] = useState<{ part: string | null; leaf: string | null; zen?: boolean }>({
+    part: null,
+    leaf: null,
+  });
+  const setOpen = useCallback((id: string | null) => {
+    setOpenState(id);
+    setNav({ part: null, leaf: null });
+  }, []);
+  const [renameRequest, setRenameRequest] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [filters, setFilters] = useState<FilterOptions>({});
-  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [detailBusy, setDetailBusy] = useState(false);
 
   /* The real page sets this class from the OS preference; the harness has to
      do the same or it renders light-mode tokens on whatever ground the
@@ -122,29 +160,22 @@ export default function XD() {
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  const graph = useMemo(() => buildWorkflowGraph(goal, filters), [goal, filters]);
-  const phase = graph.phases.find((p) => p.milestone.id === sel) ?? null;
+  const graph = useMemo(() => buildWorkflowGraph(goal), [goal]);
+  const phase = graph.phases.find((p) => p.milestone.id === open) ?? null;
+  const inset = useMemo(() => ({ left: dockBand(), right: 0, bottom: 0 }), []);
 
-  const [wide, setWide] = useState(true);
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1024px)');
-    const sync = () => setWide(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
+  const patchGoal = useCallback((fn: (g: Goal) => Goal) => setGoal(fn), []);
+  const setDone = useCallback((ids: string[], done: boolean) => {
+    const set = new Set(ids);
+    const mark = (t: TaskItem): TaskItem => (set.has(t.id) ? { ...t, isCompleted: done } : t);
+    setGoal((g) => ({
+      ...g,
+      milestones: g.milestones.map((m) => ({
+        ...m,
+        tasks: m.tasks.map((t) => mark({ ...t, subtasks: t.subtasks?.map(mark) })),
+      })),
+    }));
   }, []);
-
-  const inset = useMemo(() => {
-    const left = dockBand();
-    if (!phase || typeof window === 'undefined') return { left, right: 0, bottom: 0 };
-    return wide
-      ? {
-          left,
-          right: Math.round(Math.min(Math.max(window.innerWidth * 0.58, 420), 1040)) + 32,
-          bottom: 0,
-        }
-      : { left, right: 0, bottom: Math.round(window.innerHeight * 0.86) };
-  }, [phase, wide]);
 
   const say = useCallback((m: string) => {
     setNotice(m);
@@ -153,46 +184,34 @@ export default function XD() {
 
   const deps = useCallback((): PhaseDependency[] => effectiveDependencies(goal), [goal]);
 
-  /* A stand-in for the breakdown agent. The harness has no Python service and
-     no model credentials; this exercises the sheet, the sub-graph and the
-     persistence path shape without spending a call. */
-  const fakeAgent = useCallback(
-    (task: TaskItem, instruction: string): TaskItem[] => {
-      const granular = /granular|detail|more|split/i.test(instruction);
-      const titles = granular
-        ? [
-            'Open the repo and read the existing config',
-            'Create the project with the CLI',
-            'Wire Tailwind into the App Router layout',
-            'Add the TypeScript path aliases',
-            'Run the dev server and confirm it boots',
-          ]
-        : ['Gather the inputs', 'Do the main work', 'Check it over'];
-      return titles.map((title, i) => ({
-        id: `${task.id}-s${i}-${Date.now().toString(36)}`,
-        milestoneId: task.milestoneId,
-        goalId: task.goalId,
-        parentTaskId: task.id,
-        title,
-        estimatedMinutes: granular ? 10 : 15,
-        energyLevel: 'medium' as const,
-        context: 'deep_work' as const,
-        isCompleted: false,
-        order: task.order * 10 + i + 1,
+  const deleteMilestone = useCallback(
+    (id: string) => {
+      const before = deps();
+      const up = before.filter((d) => d.toId === id).map((d) => d.fromId);
+      const down = before.filter((d) => d.fromId === id).map((d) => d.toId);
+      setGoal((g) => ({
+        ...g,
+        milestones: g.milestones.filter((m) => m.id !== id),
+        dependencies: [
+          ...before.filter((d) => d.fromId !== id && d.toId !== id),
+          ...up.flatMap((f) => down.filter((t) => t !== f).map((t) => ({ fromId: f, toId: t }))),
+        ],
       }));
+      setSel(null);
+      setOpen(null);
     },
-    []
+    [deps, setOpen]
   );
 
   return (
     <div className="app-shell space-shell">
-      <div className="app-column">
+      <div className="app-column" inert={Boolean(phase)}>
         {/* The real chrome, so the harness shows what /space actually shows:
-            the dock floating on the left of the drawing, the inspector on the
-            right, and the canvas running underneath both. */}
+            the dock floating on the left of the drawing, and the canvas
+            running underneath it. */}
         <Dock
           onOpenPromptModal={() => say('Creating a goal needs a signed-in session.')}
-          onOpenStatsModal={() => say('Progress needs a signed-in session.')}
+          onOpenSettings={() => say('Settings need a signed-in session.')}
           onOpenCommandPalette={() => say('The command palette needs a signed-in session.')}
           onToggleSidebar={() => say('Goals need a signed-in session.')}
           isSidebarVisible={false}
@@ -200,34 +219,28 @@ export default function XD() {
           onToggleMute={() => {}}
           isDarkMode
           onToggleDarkMode={() => {}}
-          streakDays={4}
         />
-        <div className="space-canvas" data-inspector={phase ? 'open' : 'closed'}>
+        <div className="space-canvas">
           <RoadmapCanvas
+            focusBlur
+            suspended={Boolean(phase)}
+            renameRequest={renameRequest}
+            goal={goal}
             graph={graph}
             selectedPhaseId={sel}
-            onSelectPhase={(id) => {
+            onSelectPhase={(id: string | null) => {
               setSel(id);
-              setRenaming(false);
-              setConfirming(false);
+              if (id && graph.phases.some((p) => p.milestone.id === id)) setOpen(id);
             }}
-            onMovePhase={(id, x, y) =>
-              setGoal((g) => ({
-                ...g,
-                milestones: g.milestones.map((m) =>
-                  m.id === id ? { ...m, canvasX: x, canvasY: y } : m
-                ),
-              }))
-            }
-            onConnectPhases={(fromId, toId) => {
+            onConnectPhases={(fromId: string, toId: string) => {
               const before = deps();
               if (wouldCycle(before, fromId, toId)) {
-                say('That connection would loop the roadmap back on itself.');
+                say('That connection would loop the plan back on itself.');
                 return;
               }
               setGoal((g) => ({ ...g, dependencies: [...before, { fromId, toId }] }));
             }}
-            onDisconnectPhases={(fromId, toId) =>
+            onDisconnectPhases={(fromId: string, toId: string) =>
               setGoal((g) => ({
                 ...g,
                 dependencies: deps().filter(
@@ -235,47 +248,41 @@ export default function XD() {
                 ),
               }))
             }
-            onCreatePhase={(at, fromId) => {
-              const before = deps();
+            onRenameNode={(_kind: string, id: string, title: string) =>
+              setGoal((g) => ({
+                ...g,
+                milestones: g.milestones.map((m) =>
+                  m.id === id ? { ...m, title } : m
+                ),
+              }))
+            }
+            onReorderNodes={(_kind: string, _parentId: string | undefined, ids: string[]) =>
+              setGoal((g) => ({
+                ...g,
+                milestones: [...g.milestones]
+                  .map((m) => ({ ...m, order: ids.indexOf(m.id) }))
+                  .sort((a, b) => a.order - b.order),
+              }))
+            }
+            onCreateNode={() => {
               const id = `m-${Date.now().toString(36)}`;
               const milestone: Milestone = {
                 id,
                 goalId: goal.id,
-                title: 'New phase',
+                title: 'New milestone',
                 order: goal.milestones.length + 1,
                 isCompleted: false,
                 tasks: [],
-                canvasX: Math.round(at.x),
-                canvasY: Math.round(at.y),
               };
-              setGoal((g) => ({
-                ...g,
-                milestones: [...g.milestones, milestone],
-                dependencies: fromId ? [...before, { fromId, toId: id }] : before,
-              }));
+              setGoal((g) => ({ ...g, milestones: [...g.milestones, milestone] }));
               setSel(id);
-              setRenaming(true);
+              setRenameRequest(id);
             }}
-            onDeletePhase={(id) => {
-              setSel(id);
-              setConfirming(true);
-            }}
-            onRenamePhase={(id) => {
-              setSel(id);
-              setRenaming(true);
-            }}
-            onOpenPhase={() => say('The full phase page needs a signed-in session.')}
+            onDeleteNode={(_kind: string, id: string) => deleteMilestone(id)}
+            onOpenPhase={setOpen}
             inset={inset}
             notice={notice}
-            onNotice={say}
             fullBleed
-            constraints={
-              <QuickFilterBar
-                filters={filters}
-                onChangeFilters={setFilters}
-                route={graph.route}
-              />
-            }
             caption={
               <div className="rc-caption">
                 <span className="rc-caption-title">{goal.title}</span>
@@ -287,93 +294,34 @@ export default function XD() {
             }
           />
 
-          <PhaseInspector
-            phase={phase}
-            graph={graph}
-            onClose={() => setSel(null)}
-            onToggleTask={(taskId) =>
-              setGoal((g) => ({
-                ...g,
-                milestones: g.milestones.map((m) => ({
-                  ...m,
-                  tasks: m.tasks.map((t) =>
-                    t.id === taskId ? { ...t, isCompleted: !t.isCompleted } : t
-                  ),
-                })),
-              }))
-            }
-            onEditTask={() => say('Task editing needs a signed-in session.')}
-            onOpenPhase={() => say('The full phase page needs a signed-in session.')}
-            onDeletePhase={(id) => {
-              const before = deps();
-              const up = before.filter((d) => d.toId === id).map((d) => d.fromId);
-              const down = before.filter((d) => d.fromId === id).map((d) => d.toId);
-              setGoal((g) => ({
-                ...g,
-                milestones: g.milestones.filter((m) => m.id !== id),
-                dependencies: [
-                  ...before.filter((d) => d.fromId !== id && d.toId !== id),
-                  ...up.flatMap((f) =>
-                    down.filter((t) => t !== f).map((t) => ({ fromId: f, toId: t }))
-                  ),
-                ],
-              }));
-              setSel(null);
-              setConfirming(false);
-            }}
-            onRenamePhase={(id, title) =>
-              setGoal((g) => ({
-                ...g,
-                milestones: g.milestones.map((m) =>
-                  m.id === id ? { ...m, title } : m
-                ),
-              }))
-            }
-            detailTaskId={detailTaskId}
-            onDetailTaskChange={(id) => {
-              setDetailTaskId(id);
-              setTurns([]);
-            }}
-            turns={turns}
-            detailBusy={detailBusy}
-            detailError={null}
-            onAskAgent={(task, instruction) => {
-              const stamp = Date.now().toString(36);
-              setTurns((prev) => [
-                ...prev,
-                { id: `${stamp}-you`, role: 'you', text: instruction },
-              ]);
-              setDetailBusy(true);
-              window.setTimeout(() => {
-                const steps = fakeAgent(task, instruction);
-                setTurns((prev) => [
-                  ...prev,
-                  {
-                    id: `${stamp}-agent`,
-                    role: 'agent',
-                    text: `Broke this into ${steps.length} steps.`,
-                    steps: steps.map((x) => x.title),
-                  },
-                ]);
-                setGoal((g) => ({
-                  ...g,
-                  milestones: g.milestones.map((m) => ({
-                    ...m,
-                    tasks: m.tasks.map((t) =>
-                      t.id === task.id ? { ...t, subtasks: steps } : t
-                    ),
-                  })),
-                }));
-                setDetailBusy(false);
-              }, 900);
-            }}
-            renaming={renaming}
-            onRenamingChange={setRenaming}
-            confirmingDelete={confirming}
-            onConfirmingDeleteChange={setConfirming}
-          />
         </div>
       </div>
+
+      {phase && (
+        <MilestoneView
+          key={phase.milestone.id}
+          goal={goal}
+          graph={graph}
+          phase={phase}
+          partId={nav.part}
+          leafId={nav.leaf}
+          zen={Boolean(nav.zen)}
+          onNavigate={setNav}
+          onClose={() => setOpen(null)}
+          onOpenMilestone={setOpen}
+          onSetDone={setDone}
+          onBankFocus={() => {}}
+          onEditTask={() => say('Task editing needs a signed-in session.')}
+          onRenameMilestone={(id, title) =>
+            setGoal((g) => ({
+              ...g,
+              milestones: g.milestones.map((m) => (m.id === id ? { ...m, title } : m)),
+            }))
+          }
+          onDeleteMilestone={deleteMilestone}
+          patchGoal={patchGoal}
+        />
+      )}
     </div>
   );
 }

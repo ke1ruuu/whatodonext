@@ -1,15 +1,9 @@
 """The agent operations, independent of how they are reached.
 
-Two transports call into here and neither owns any logic:
-
-* ``main.py``      — FastAPI, used locally and by any plain HTTP deployment.
-* ``agentcore.py`` — the Bedrock AgentCore ``/invocations`` entrypoint.
-
-AgentCore invokes an agent through a single endpoint carrying an opaque payload
-blob, so the REST paths cannot survive that boundary. Rather than reimplement
-each endpoint for the dispatch shape, both transports are thin wrappers over the
-operations below, and the op names mirror the REST paths so the two stay legible
-against each other.
+``main.py`` — FastAPI — is the one transport, and it owns no logic: every route
+is a thin wrapper over an operation below. The split is kept because it is what
+makes the operations testable without an HTTP client, and because the op names
+mirror the REST paths, so the two read against each other.
 """
 
 from __future__ import annotations
@@ -109,10 +103,9 @@ async def build_roadmap(payload: dict) -> dict:
 async def stream_roadmap(payload: dict) -> AsyncIterator[tuple[str, dict]]:
     """Yield ``(event_name, data)`` pairs for the roadmap builder.
 
-    Transport-neutral on purpose. The two callers frame these differently and
-    neither can frame the other's: FastAPI writes `event: X\ndata: {...}` SSE
-    bytes, while AgentCore JSON-wraps whatever it is handed — so yielding
-    pre-formatted SSE bytes here comes back to the client double-encoded.
+    Pairs rather than pre-formatted SSE bytes: framing belongs to the
+    transport, and ``stream_roadmap_sse`` below is the one place that knows
+    what an SSE frame looks like.
     """
     body = RoadmapRequest.model_validate(payload)
 
@@ -223,7 +216,7 @@ def safe_message(err: Exception) -> str:
     return "Failed to construct roadmap with the AI agent. Please try again."
 
 
-# Op name -> handler. The names mirror the REST paths so the AgentCore payload
+# Op name -> handler. The names mirror the REST paths so a payload
 # and the HTTP surface can be read against one another.
 OPERATIONS = {
     "intent.verify": verify_intent,

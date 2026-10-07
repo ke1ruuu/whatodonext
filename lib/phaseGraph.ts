@@ -1,4 +1,4 @@
-import { Goal, Milestone, PhaseDependency } from '@/types';
+import { Goal, Milestone, Phase, PhaseDependency } from '@/types';
 
 /**
  * The phase DAG: what unlocks what.
@@ -60,6 +60,79 @@ export function effectiveDependencies(goal: Goal | null): PhaseDependency[] {
   // Edges can outlive the phase they pointed at if a delete raced a read.
   const live = new Set(goal.milestones.map((m) => m.id));
   return stored.filter((e) => live.has(e.fromId) && live.has(e.toId));
+}
+
+/**
+ * How many milestones a synthesized phase holds.
+ *
+ * The generator emits two to eight milestones. Grouping them in threes turns
+ * the common five-or-six into two readable stretches — which is the whole
+ * point of the level — and leaves a two-milestone plan as a single phase
+ * rather than inventing a grouping where there is nothing to group.
+ */
+const SYNTH_PHASE_SIZE = 3;
+
+/**
+ * The phases to draw.
+ *
+ * Stored ones when the generator wrote them; otherwise milestones grouped in
+ * threes, so a goal made before this level existed opens as a sensible
+ * two-or-three phase plan instead of an empty canvas. Same contract as
+ * `effectiveDependencies`: an explicitly empty array is a real answer and is
+ * left alone.
+ *
+ * Synthesized titles are positional rather than invented. "Foundations" for a
+ * plan whose first three milestones are about auth would be a guess wearing a
+ * label, and the milestone names underneath already say what the work is.
+ */
+export function effectivePhases(goal: Goal | null): Phase[] {
+  const milestones = [...(goal?.milestones ?? [])].sort((a, b) => a.order - b.order);
+  if (!goal || !milestones.length) return [];
+
+  const stored = goal.phases;
+  if (stored) {
+    // A phase can outlive the milestones it grouped if a delete raced a read.
+    const live = new Set(milestones.map((m) => m.id));
+    const kept = stored
+      .map((phase) => ({
+        ...phase,
+        milestoneIds: phase.milestoneIds.filter((id) => live.has(id)),
+      }))
+      .filter((phase) => phase.milestoneIds.length);
+
+    // Anything the stored phases do not account for still has to be reachable,
+    // or a milestone added outside this grouping becomes invisible.
+    const claimed = new Set(kept.flatMap((phase) => phase.milestoneIds));
+    const orphans = milestones.filter((m) => !claimed.has(m.id));
+    if (!orphans.length) return kept;
+    return [
+      ...kept,
+      {
+        id: `${goal.id}-unsorted`,
+        goalId: goal.id,
+        title: 'Unsorted',
+        order: kept.length,
+        milestoneIds: orphans.map((m) => m.id),
+      },
+    ];
+  }
+
+  const phases: Phase[] = [];
+  for (let i = 0; i < milestones.length; i += SYNTH_PHASE_SIZE) {
+    const group = milestones.slice(i, i + SYNTH_PHASE_SIZE);
+    const index = phases.length;
+    phases.push({
+      id: `${goal.id}-p${index}`,
+      goalId: goal.id,
+      title:
+        milestones.length <= SYNTH_PHASE_SIZE
+          ? goal.title
+          : `Part ${index + 1}`,
+      order: index,
+      milestoneIds: group.map((m) => m.id),
+    });
+  }
+  return phases;
 }
 
 export type PhaseState = 'done' | 'active' | 'locked';

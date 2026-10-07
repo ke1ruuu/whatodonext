@@ -76,6 +76,7 @@ export const IntakePlan: React.FC<IntakePlanProps> = ({
       <div className="intake-sketch-body">
         {drawn ? (
           <RoadmapCanvas
+            goal={null}
             graph={graph}
             selectedPhaseId={null}
             onSelectPhase={() => {}}

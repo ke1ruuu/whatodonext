@@ -3,6 +3,7 @@
 import {
   Goal,
   Milestone,
+  Phase,
   PhaseDependency,
   TaskItem,
   TaskResource,
@@ -42,6 +43,14 @@ interface MilestoneRow {
   target_date: string | null;
   canvas_x: number | null;
   canvas_y: number | null;
+}
+
+interface PhaseRow {
+  id: string;
+  goal_id: string;
+  title: string;
+  description: string | null;
+  order_num: number;
 }
 
 interface DependencyRow {
@@ -120,7 +129,14 @@ export async function getGoalsAction(goalId?: string): Promise<Goal[]> {
 
     const goalIds = goalRows.map((g) => g.id);
 
-    const [milestoneRows, dependencyRows, taskRows, resourceRows] = await Promise.all([
+    const [
+      milestoneRows,
+      dependencyRows,
+      taskRows,
+      resourceRows,
+      phaseRows,
+      membershipRows,
+    ] = await Promise.all([
       sql`
       SELECT id, goal_id, title, description, order_num, is_completed, target_date, canvas_x, canvas_y
       FROM milestones
@@ -148,6 +164,35 @@ export async function getGoalsAction(goalId?: string): Promise<Goal[]> {
       WHERE t.goal_id = ANY(${goalIds})
       ORDER BY r.added_at ASC
     `.then((rows) => rows as TaskResourceRow[]),
+      /* Tolerant of the migration not having been run.
+
+         `migrations/001_phases.sql` creates this table; until it exists every
+         goal still opens, because `effectivePhases` synthesizes a grouping from
+         the milestone order. Failing the whole workspace read over a grouping
+         that has a working fallback would be the wrong trade. */
+      sql`
+      SELECT id, goal_id, title, description, order_num
+      FROM phases
+      WHERE goal_id = ANY(${goalIds})
+      ORDER BY order_num ASC
+    `
+        .then((rows) => rows as PhaseRow[])
+        .catch(() => [] as PhaseRow[]),
+      /* Membership, asked for separately and on its own.
+
+         It lives in `milestones.phase_id`, which the same migration adds — and
+         a column that does not exist yet fails the *whole* statement it appears
+         in, not just itself. Selecting it beside the milestone columns
+         therefore took the entire workspace down before the migration was run,
+         which is exactly the failure the guard on the table above was meant to
+         prevent. Its own query, its own catch. */
+      sql`
+      SELECT id, phase_id
+      FROM milestones
+      WHERE goal_id = ANY(${goalIds}) AND phase_id IS NOT NULL
+    `
+        .then((rows) => rows as { id: string; phase_id: string }[])
+        .catch(() => [] as { id: string; phase_id: string }[]),
     ]);
 
     const resourcesByTask: Record<string, TaskResource[]> = {};
@@ -210,6 +255,26 @@ export async function getGoalsAction(goalId?: string): Promise<Goal[]> {
       }
     }
 
+    /* Phases, grouped by goal, each carrying the milestones that name it.
+
+       Built from the milestone's own `phase_id` rather than from a join table:
+       a milestone belongs to exactly one phase, so the membership lives on the
+       row that has the constraint. */
+    const phasesByGoal: Record<string, Phase[]> = {};
+    for (const row of phaseRows) {
+      const members = membershipRows
+        .filter((m) => m.phase_id === row.id)
+        .map((m) => m.id);
+      (phasesByGoal[row.goal_id] ||= []).push({
+        id: row.id,
+        goalId: row.goal_id,
+        title: row.title,
+        description: row.description ?? undefined,
+        order: row.order_num,
+        milestoneIds: members,
+      });
+    }
+
     // Group milestones by goal
     const milestonesByGoal: Record<string, Milestone[]> = {};
     for (const m of milestoneRows) {
@@ -261,6 +326,9 @@ export async function getGoalsAction(goalId?: string): Promise<Goal[]> {
       whyStatement: g.why_statement || undefined,
       isArchived: Boolean(g.is_archived),
       milestones: milestonesByGoal[g.id] || [],
+      // Absent rather than empty when nothing is stored, so `effectivePhases`
+      // can tell "no grouping yet" from "deliberately none".
+      phases: phasesByGoal[g.id],
       dependencies: dependenciesByGoal[g.id],
     }));
   } catch (error) {
@@ -275,8 +343,12 @@ export async function getGoalAction(goalId: string): Promise<Goal | null> {
   return (await getGoalsAction(goalId))[0] ?? null;
 }
 
-/** A bookmarked phase resolves through the authenticated owner, not local storage. */
-export async function getGoalByPhaseIdAction(phaseId: string): Promise<Goal | null> {
+/**
+ * Which of this person's goals holds a milestone. A link straight to one
+ * resolves through the authenticated owner, not local storage, so it opens
+ * the right roadmap on any device — and opens nothing for anyone else's.
+ */
+export async function getGoalIdByPhaseIdAction(phaseId: string): Promise<string | null> {
   const sql = getDb();
   if (!sql || !phaseId) return null;
   const userId = await getEffectiveUserId();
@@ -287,7 +359,7 @@ export async function getGoalByPhaseIdAction(phaseId: string): Promise<Goal | nu
       WHERE m.id = ${phaseId} AND g.user_id = ${userId}
       LIMIT 1
     `) as { id: string }[];
-    return rows[0] ? getGoalAction(rows[0].id) : null;
+    return rows[0]?.id ?? null;
   } catch (error) {
     console.error('Error finding phase owner:', error);
     return null;
@@ -387,6 +459,20 @@ export async function createGoalAction(goal: Goal): Promise<boolean> {
       )
     `];
 
+    /* The grouping, written separately from the goal.
+
+       Run outside the batch below and allowed to fail: `migrations/001_phases.sql`
+       creates the table, and a goal that saves everything except its grouping
+       still opens correctly — `effectivePhases` synthesizes one. Taking the
+       whole save down because a grouping could not be written would lose the
+       plan over the least important part of it. */
+    const phaseMembership = new Map<string, string>();
+    for (const phase of goal.phases ?? []) {
+      for (const milestoneId of phase.milestoneIds) {
+        phaseMembership.set(milestoneId, phase.id);
+      }
+    }
+
     for (const milestone of goal.milestones || []) {
       queries.push(sql`
         INSERT INTO milestones (id, goal_id, title, description, order_num, is_completed, target_date)
@@ -452,6 +538,30 @@ export async function createGoalAction(goal: Goal): Promise<boolean> {
        with no rows here would synthesize the same edges anyway, but a roadmap
        whose wires exist only as an inference cannot have one of them cut —
        the first edit would have nothing to delete from. */
+    if (goal.phases?.length) {
+      try {
+        await Promise.all([
+          ...goal.phases.map(
+            (phase) => sql`
+              INSERT INTO phases (id, goal_id, title, description, order_num)
+              VALUES (${phase.id}, ${goal.id}, ${phase.title}, ${phase.description ?? null}, ${phase.order})
+              ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, order_num = EXCLUDED.order_num
+            `
+          ),
+          ...[...phaseMembership].map(
+            ([milestoneId, phaseId]) => sql`
+              UPDATE milestones SET phase_id = ${phaseId} WHERE id = ${milestoneId}
+            `
+          ),
+        ]);
+      } catch (e) {
+        console.warn(
+          'Phases not saved — run migrations/001_phases.sql. The plan is fine; the grouping will be synthesized.',
+          e
+        );
+      }
+    }
+
     const chain = goal.dependencies ?? linearChain(goal.milestones || []);
     for (const edge of chain) {
       queries.push(sql`
@@ -534,6 +644,57 @@ export async function addMilestoneAction(milestone: Milestone): Promise<boolean>
     return true;
   } catch (error) {
     console.error('Error adding milestone to Neon DB:', error);
+    return false;
+  }
+}
+
+/**
+ * Rename a phase group.
+ *
+ * Silently a no-op until `migrations/001_phases.sql` has been run — the
+ * grouping is synthesized in memory before that, and a synthesized phase has
+ * no row to rename. The canvas has already shown the new name optimistically,
+ * so the failure a person sees is that it does not survive a reload, which is
+ * the honest consequence of not having run the migration.
+ */
+export async function renamePhaseGroupAction(
+  phaseId: string,
+  title: string
+): Promise<boolean> {
+  const sql = getDb();
+  const userId = await getEffectiveUserId();
+  if (!sql || !userId) return false;
+  try {
+    await sql`
+      UPDATE phases SET title = ${title}
+      WHERE id = ${phaseId}
+        AND goal_id IN (SELECT id FROM goals WHERE user_id = ${userId})
+    `;
+    return true;
+  } catch (e) {
+    console.error('Failed to rename phase group', e);
+    return false;
+  }
+}
+
+/** The phase groups, renumbered from the order the canvas is showing. */
+export async function reorderPhaseGroupsAction(ids: string[]): Promise<boolean> {
+  const sql = getDb();
+  const userId = await getEffectiveUserId();
+  if (!sql || !userId || !ids.length) return false;
+  try {
+    await Promise.all(
+      ids.map((id, index) =>
+        sql`
+          UPDATE phases SET order_num = ${index}
+          WHERE id = ${id}
+            AND goal_id IN (SELECT id FROM goals WHERE user_id = ${userId})
+        `
+      )
+    );
+    return true;
+  } catch (e) {
+    console.error('Failed to reorder phase groups', e);
     return false;
   }
 }

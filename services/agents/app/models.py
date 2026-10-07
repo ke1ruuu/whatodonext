@@ -1,9 +1,9 @@
 """Pydantic schemas.
 
-These replace the Zod schemas from the TypeScript agents. Under Strands they
-do more work than Zod did: passing a model as `structured_output_model` sends
-the schema to the provider, so field names and descriptions actually reach the
-model instead of being validated against after the fact.
+These replace the Zod schemas from the TypeScript agents, and they do more work
+than Zod did: a model passed as `output_format` is sent to the API as the
+response schema, so field names and descriptions actually reach the model
+instead of being validated against after the fact.
 
 Field descriptions are therefore load-bearing prompt text — edit them with the
 same care as a prompt.
@@ -56,7 +56,9 @@ class RoadmapStep(BaseModel):
         )
     )
     estimated_minutes: int = Field(
-        ge=5, le=45, description="Realistic focus time for this one step"
+        ge=5,
+        le=90,
+        description="Realistic focus time for this one step",
     )
     energy_level: EnergyLevel = Field(
         description=(
@@ -114,6 +116,17 @@ class RoadmapMilestone(BaseModel):
         description="The concrete outcome and deliverable of this phase"
     )
     order: int = Field(description="Sequential phase number (1, 2, 3, ...)")
+    phase: str = Field(
+        description=(
+            "The stretch of the plan this milestone belongs to — two to four "
+            "words naming what the whole stretch achieves, not what this one "
+            'milestone does (e.g. "Foundations", "The product works", '
+            '"Ready to ship"). Consecutive milestones that share a phase name '
+            "form one group, so repeat the exact same string for every "
+            "milestone in a stretch, and change it only when the plan moves on "
+            "to a genuinely different kind of work."
+        )
+    )
     tasks: list[RoadmapTask] = Field(
         min_length=1,
         max_length=8,
@@ -169,7 +182,7 @@ class TaskBreakdownOutput(BaseModel):
 
 
 # --------------------------------------------------------------------------
-# Research (AgentCore Browser tool)
+# Research (web_search + web_fetch)
 # --------------------------------------------------------------------------
 ResourceKind = Literal["doc", "article", "video", "repo", "course", "tool"]
 
@@ -478,6 +491,21 @@ class TaskItem(BaseModel):
     subtasks: list["TaskItem"] | None = None
 
 
+class Phase(_CamelWire):
+    """A group of milestones — the level the canvas opens on.
+
+    Derived from the `phase` label the generator puts on each milestone rather
+    than asked for as a second list: one list cannot disagree with itself about
+    which milestone belongs where, and two can.
+    """
+
+    id: str
+    goalId: str
+    title: str
+    order: int
+    milestoneIds: list[str]
+
+
 class Milestone(BaseModel):
     id: str
     goalId: str
@@ -501,6 +529,7 @@ class Goal(BaseModel):
     color: str | None = None
     whyStatement: str | None = None
     milestones: list[Milestone]
+    phases: list[Phase] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import { neon } from '@neondatabase/serverless';
 import nextEnv from '@next/env';
+import { readFile } from 'node:fs/promises';
 
 nextEnv.loadEnvConfig(process.cwd());
 
@@ -71,4 +72,8 @@ for (const statement of statements) {
   await sql.query(statement);
 }
 
-console.log(`Database migration complete (${statements.length} statements).`);
+const connections = (await readFile(new URL('../migrations/002_connections.sql', import.meta.url), 'utf8'))
+  .split(';').map(statement => statement.trim()).filter(Boolean);
+for (const statement of connections) await sql.query(statement);
+
+console.log(`Database migration complete (${statements.length + connections.length} statements).`);

@@ -1,10 +1,15 @@
-# Agents: TypeScript → Python on the AWS Strands Agents SDK
+# Agents: TypeScript → Python (historical)
 
-The `agents/` directory is gone. The five agents now run as a stateless Python
+> **Superseded in part.** This records the move from the in-process TypeScript
+> agents to the Python service. The service has since dropped the Strands SDK
+> and every AWS provider path and calls the Anthropic API directly — see
+> `services/agents/README.md` for the current architecture. The file-by-file
+> map below is still the record of where each TypeScript symbol went.
+
+The `agents/` directory is gone. The agents now run as a stateless Python
 service in `services/agents`, and Next.js calls it over HTTP.
 
-This document is the map: where every symbol went, what changed on purpose, and
-what is still open.
+This document is the map: where every symbol went and what changed on purpose.
 
 ---
 
@@ -151,42 +156,32 @@ agents), non-default model providers, caching, and streaming.
 
 ## 5. Open items
 
-1. **IAM is what blocks live model output.** The user `whatodonext` has no
-   `bedrock:InvokeModel` or `bedrock:InvokeModelWithResponseStream` on the
-   Claude inference profiles. Policy ready to attach:
-   `infra/bedrock-claude-policy.json`; verify with
-   `services/agents/scripts/check_bedrock.py`.
+Four of the six items that stood here were about running Claude on AWS. That
+whole direction was reversed — see the banner at the top — so they are recorded
+as resolved rather than left as instructions to a reader, since they named files
+(`infra/bedrock-claude-policy.json`, `scripts/check_bedrock.py`,
+`app/providers.py`) that no longer exist.
 
-   There is no separate model-access step: AWS retired that console page, and
-   serverless foundation models are enabled automatically on first invocation.
-   `authorizationStatus: NOT_AUTHORIZED` before the first successful call is
-   expected. Anthropic models may additionally ask a first-time account for
-   use-case details, which surfaces as an invoke error naming it.
+**Resolved by the move to the Anthropic API**
 
-   Until the policy is attached every agent falls back to its heuristic path,
-   which is why the app still answers rather than erroring.
-2. **The free-model pool is gone.** The service now runs Claude on Bedrock:
-   Opus 5 primary, Sonnet 5 then Haiku 4.5 as throttling fallbacks. Two shape
-   rules came with that generation and are handled in `providers.py`:
-   `temperature` is rejected with a 400 on Opus 5 / Sonnet 5 (use
-   `output_config.effort` instead), and thinking is on by default, so
-   `max_tokens` and timeouts were both raised to leave room for it. Haiku 4.5
-   sits on the other side of that boundary and still takes `temperature`, so
-   the request shape is chosen per model rather than globally.
-3. **The Next Action Arbiter is still unwired.** The UI uses the deterministic
+- *IAM blocks live model output.* Gone with Bedrock. The service authenticates
+  with `ANTHROPIC_API_KEY` and nothing else.
+- *Per-model request shape.* Still true, and still the reason a mixed fallback
+  pool works: `temperature` is rejected with a 400 on Opus 5 / Sonnet 5 and
+  `output_config.effort` replaces it, while Haiku 4.5 sits on the other side of
+  that boundary. The logic moved from `providers.py` to `settings.py`
+  (`accepts_sampling` / `accepts_effort` / `accepts_thinking`).
+- *Deploying via AgentCore.* Dropped. `services/agents` is an ordinary FastAPI
+  app; deploy it anywhere that runs a container.
+- *Unused JS dependencies.* `@aws-sdk/client-bedrock-agentcore` and
+  `@aws-sdk/client-s3` are removed. `@llm-guardrails/core` and
+  `@modelcontextprotocol/sdk` are still declared and still unused.
+
+**Still open**
+
+1. **The Next Action Arbiter is still unwired.** The UI uses the deterministic
    engine. Keep the endpoint as an LLM second opinion or delete the agent — a
    product call, not a technical one.
-4. **`categories.ts` is duplicated in Python.** Both sides need the taxonomy;
+2. **`categories.ts` is duplicated in Python.** Both sides need the taxonomy;
    the colour strings especially must not drift. If it does drift, the symptom
    is goals whose gradient does not match their category.
-5. **Deploying.** `bun run agents` is local. For production the workshop's
-   Module 5 path applies: wrap `app/main.py` in `BedrockAgentCoreApp` with an
-   `@app.entrypoint`, `agentcore deploy`, and call it from Next.js with
-   `@aws-sdk/client-bedrock-agentcore` instead of `fetch`. Note AgentCore
-   requires a `pyproject.toml` in the agent folder and session ids of 33+
-   characters.
-6. **Unused JS dependencies remain.** `@llm-guardrails/core`,
-   `@modelcontextprotocol/sdk` and `@aws-sdk/client-s3` were already unused
-   before this port and are still declared. `@strands-agents/sdk`, `openai` and
-   `@aws-sdk/client-bedrock-runtime` were removed — run `bun install` to update
-   the lockfile.

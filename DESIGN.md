@@ -33,8 +33,8 @@ Colour is rationed, and every use of it carries data that shape cannot.
 | `--bg-sunken` | `#f5f5f7` | The ground a raised surface sits on |
 | `--bg-elevated` | `#ffffff` | Raised surfaces — cards, sheets, popovers |
 | `--fg` | `#1d1d1f` | Primary text |
-| `--fg-secondary` | `#6e6e73` | Secondary text — 5.4:1 |
-| `--fg-tertiary` | `#86868b` | Meta, labels, placeholders — 4.6:1 |
+| `--fg-secondary` | `#6e6e73` | Secondary text — 5.1:1 on `--bg`, 4.7:1 on `--bg-sunken` (measured) |
+| `--fg-tertiary` | `#86868b` | Meta, labels, placeholders — 3.6:1 on `--bg`, 3.3:1 on `--bg-sunken` (measured; below 4.5:1 for small text, open decision) |
 | `--separator` | `rgba(0,0,0,0.09)` | Hairlines |
 | `--separator-strong` | `rgba(0,0,0,0.16)` | Input borders, scrollbar thumb |
 | `--fill` / `-hover` / `-active` | `rgba(0,0,0,0.045 / .075 / .11)` | Translucent overlays |
@@ -52,8 +52,8 @@ use scene, not from category habit.
 | `--bg-sunken` | `#101012` |
 | `--bg-elevated` | `#1a1a1c` |
 | `--fg` | `#f5f5f7` |
-| `--fg-secondary` | `#a1a1a6` — 8.1:1 |
-| `--fg-tertiary` | `#86868b` — 5.6:1 |
+| `--fg-secondary` | `#a1a1a6` — 8.2:1 on black |
+| `--fg-tertiary` | `#86868b` — 5.8:1 on black |
 | `--separator` / `-strong` | `rgba(255,255,255,0.11 / 0.2)` |
 | `--fill` / `-hover` / `-active` | `rgba(255,255,255,0.06 / .1 / .15)` |
 
@@ -71,7 +71,10 @@ decoration. Three hues exist and each is reserved:
 The chain hues exist because on the canvas colour carries information the line's
 shape cannot. Both clear 4.5:1 on the canvas ground. Neither may be borrowed for
 emphasis elsewhere, and colour never carries meaning alone — every chain link
-also ships a `title` and screen-reader text saying which kind it is.
+also ships a `title` and screen-reader text saying which kind it is. A
+resource's kind is not a chain: its icon sits on a neutral `--fill` tile in
+`--fg-secondary` for every kind, and the kind is named in words beneath the
+title.
 
 ## Typography
 
@@ -100,12 +103,13 @@ Tracking tightens as size grows and bottoms out near `-0.04em`.
 There is one elevation rule and it holds in both themes: **a raised surface sits
 on a sunken ground.** Where a card would otherwise be the same colour as the
 page (white on white in light mode), sink the page rather than tint the card —
-see `.pp`, which sets `--bg-sunken` as its ground so `.pp-hero` can genuinely
-rise off it.
+see the milestone view's right rail, which sets `--bg-sunken` as its ground so
+the agent's composer field and its active mode (`--bg-elevated`, the active
+mode at `--shadow-1`) genuinely rise off it.
 
-A surface that must read as recessed *inside* a raised one — the phase page's
-agent thread, for example — uses `--fill` rather than a fixed colour, so it
-darkens in light and lifts in dark and works on either ground.
+A surface that must read as recessed *inside* a raised one uses `--fill`
+rather than a fixed colour, so it darkens in light and lifts in dark and works
+on either ground.
 
 Shadows always carry an offset and a soft blur; a zero-offset halo is decoration
 and is not used.
@@ -125,7 +129,7 @@ The canvas has one more use for elevation, and it is the only place in the
 system where a card's height off the page answers a question about *now*
 rather than about structure. Set a time or an energy level and the drawing
 lights the route that state can travel: a phase holding work that suits it
-rises to `--shadow-2` on `--rc-node-fill`, and everything else lies flat on
+rises to `--shadow-2` on `--rc-frame-fill`, and everything else lies flat on
 `--rc-surface-raised` with no shadow at all. The sub-graph does the same one
 step shallower, at `--shadow-1`, so a lit step never outranks the phase it
 hangs from.
@@ -210,7 +214,9 @@ than left at browser defaults:
    source, or they do not ship.
 5. **No glass as texture.** Blur is functional — legibility over moving content.
 6. **Icons from Lucide only**, one stroke weight. No emoji standing in for an
-   icon.
+   icon. A third party's brand mark is identity, not an icon, and Lucide ships
+   none: provider marks are drawn as monochrome `currentColor` SVG, never in
+   their brand colours.
 7. **Monospace is for figures**, not for atmosphere.
 8. **No hardcoded type or spacing.** `clamp()` and the token scale.
 9. **Theme both directions.** No colour may be defined only inside a dark block.
@@ -224,12 +230,51 @@ than left at browser defaults:
 --dock-w   3.25rem  ·  --dock-inset 1rem
 ```
 
-Breakpoints are Tailwind defaults. The phase page carries its own measure
-(`--pp-measure: 860px`) because it is a focus surface rather than a document.
+Breakpoints are Tailwind defaults.
 
 ## Surfaces
 
 - **Landing** (`app/page.tsx`) — Persuade.
+- **Auth** (`app/sign-in`, `app/sign-up`, `components/auth/`) — Operate. The
+  door makes the product's argument: one question per step, set at display
+  scale one notch under the landing statement (`clamp(2.5rem, 5.4vw,
+  4.75rem)`, `-0.04em`), with one field under it. No card; the page is the
+  form. The question is top-aligned at a fixed offset rather than centred, so
+  it stands at the same height on every step and only its words change.
+
+  The field is headline-size type on one 1.5px `--separator-strong` rule.
+  Focus runs a 2px `--fg` line along it from the left, and that ink line *is*
+  the focus indicator — the global outline stands down there and nowhere else.
+  A code is six underlined cells in tabular figures over one real, invisible
+  input, so paste, SMS autofill and screen readers meet a single field.
+  Errors are `--fg` at a heavier weight with an icon, and the field nudges
+  once; `--danger` stays reserved for destructive actions.
+
+  From 1024px the answers so far sit beside the question on a rail in the
+  same station language as the milestone view's rail: filled stops for answered, an
+  inked ring carrying an outlined uppercase `Now` pill for the question on
+  screen, dashed for what is still to come, ink down the travelled stretch.
+  The rail is one grid shared by every stop through subgrid, so each Edit
+  sits beside the answer it changes and all of them share one column. Other
+  ways in are outline pills under a hairline, their provider marks monochrome
+  `currentColor` SVG.
+
+  There is no bar above the question; the page is the form all the way to the
+  top. One foot line under the form carries the other door (sign in / sign up,
+  an underlined `--fg` link) and, below 1024px only, where the rail has no
+  room, the count: pill ticks inked `--fg` for answered on `--fill-active`,
+  with the `n / m` fraction in tabular figures beside them. From 1024px the
+  ticks step aside and the rail carries the count alone. The foot sits
+  outside the animated block, so it holds still while the questions change.
+
+  Moving between steps is the surface's one authored moment: the answered
+  question leaves up through the top of its crop, the next rises from below
+  it, and the answer settles onto the rail out of a 7px blur.
+
+  **No Clerk-drawn UI.** Every step is built on Clerk's signal hooks
+  (`useSignIn`, `useSignUp`); the OAuth return page wraps
+  `AuthenticateWithRedirectCallback` in the same shell and routes every
+  unfinished state back into these flows, never to a Clerk screen.
 - **Intake** (`app/space/new`) — Operate. Two columns: the conversation that
   produces a plan on the left, the plan being drawn on the right. They are one
   thing, and the split is what makes the interview specific — the agent's next
@@ -270,30 +315,68 @@ Breakpoints are Tailwind defaults. The phase page carries its own measure
   did in a live region (`describeChange`), because the drawing is the whole
   right-hand column and a screen reader cannot see any of it.
 - **Space / canvas** (`app/space`) — the roadmap as a drawn graph. The one place
-  colour carries data, and the one place elevation carries attention. Wires
-  between phases arc rather than run straight: the generated roadmap lays its
-  phases out in a row, and a cubic with horizontal arms between two ports at
-  the same height is a ruled line. A forward wire leaves horizontally, rises
-  through an apex in the gutter above the row, and arrives horizontally, so the
-  arrowhead still points along +x and the badge still sits on the line. A wire
-  that wraps to the next band cannot arc without crossing the cards it passes,
-  so it routes through the band gap on generous corner radii instead.
+  colour carries data, and the one place elevation carries attention.
 
-  There is exactly one `Now` on the sheet, and it sits at the depth the work
-  actually lives. A task that has been broken down is a container for its
-  steps, so the badge moves off it and onto the promoted step; the phase card
-  names that step too, rather than the task holding it. The rule is that every
-  surface pointing at "the next action" points at the same object — the card,
-  the sub-graph and the focus timer all read one promoted node.
+  **A phase is a frame, not a card.** It holds its actions rather than wiring
+  out to them, and that is a claim about the data rather than a preference:
+  `services/agents/app/domain.py` makes every task in phase N depend on all of
+  phase N-1 and on nothing inside its own phase, so the actions of a phase are
+  siblings. The hundred-odd lines that used to run from a phase to each of its
+  actions therefore carried nothing — each said "this belongs to that", which
+  is what a container says by existing. Dropping them took a real 114-task goal
+  from 119 wires to the four that mean something.
 
-  **Depth is asked for, never assumed.** Every task arrives from the generator
-  already broken into micro-steps, so "has a breakdown" says nothing about what
-  deserves a node: a six-phase roadmap is two dozen actions and seventy-odd
-  steps. The sheet stays the roadmap until a card is opened, one at a time,
-  from a disclosure on its bottom edge that points into the space its children
-  will occupy. Opening is a separate intent from selecting — the sheet already
-  answers "tell me about this phase", and doing both from one click would say
-  the same thing twice in two places.
+  Siblinghood also decides the arrangement inside. A single row of actions
+  implies an order that does not exist and makes an eight-action phase two
+  thousand pixels wide, so they wrap into a grid at most three columns across —
+  truthful about having no sequence, and roughly square whatever the count.
+
+  **One axis per meaning.** Down is what comes next: depth is a row, phases
+  that are equally next share one, and a fork is drawn as a fork. Right is what
+  something is made of: a frame's actions, and an opened action's steps. The
+  gate leaves a frame's bottom edge and the contents live inside it, so a wire
+  never crosses the work of the phase it is leaving.
+
+  **The wires are crisp, and this reverses an earlier commitment.** They were
+  drawn with rough.js, and this file pinned that as the one place the roadmap
+  still read as sketched rather than generated. At a hundred-odd wires the
+  wobble was most of why the canvas felt chaotic, and the pencil was being spent
+  on lines that said nothing. The frames took over saying what belongs to what;
+  the wires that survived state a fact about the plan, and a fact should not
+  wobble. Uniform 1.5px bezier, rounded-orthogonal detour when a wire has to
+  double back, circular ports, one small filled arrowhead — the register of a
+  node editor, rendered in this system's achromatic tokens. The chain hues stay,
+  because they carry data no shape can.
+
+  A milestone's right-click menu opens it (`Open`, into the milestone view)
+  and confirms its own delete in place: the menu turns into one sentence
+  naming what goes with it and a `--danger` "Delete it", with no separate
+  dialog. A new milestone is named on its own card. While the milestone view
+  is open the canvas keyboard stands down.
+
+  Hovering a gate offers a `+` that drops a phase into it. Borrowed from n8n,
+  and it transfers because the gesture and the meaning already matched: the
+  wire *is* the place a phase would go.
+
+  There is exactly one `Now` on the canvas, and it sits at the depth the work
+  actually lives — which now moves. With an action's steps folded away the
+  promoted step has no node, so the badge sits on the action and names the step
+  in its own words; open the action and it moves down onto the step. Either way
+  one badge, always on the deepest thing actually drawn, and the frame head
+  names it too. Every surface pointing at "the next action" points at the same
+  object — the frame, the card and the focus timer all read one promoted node.
+
+  **A phase never hides its work; only the bottom layer is asked for.** Every
+  task arrives from the generator already split into two to eight micro-steps,
+  so drawing them all is a hundred-odd nodes on a six-phase plan. A frame always
+  shows its full list of actions — that is what makes the whole roadmap legible
+  from the first frame — and a folded action states its step count in words, and
+  under a constraint how many of those steps suit you. So setting a filter
+  visibly changes the roadmap at roadmap level, which is where the filter is
+  set, without anything having to be unfolded to see that it happened. The
+  disclosure is the step meter itself: nineteen floating chevrons over a
+  six-frame plan read as a texture, and the words already describe what they
+  open.
 
   **A task's steps are a fork, not a list.** They cost different amounts of
   time and different amounts of a person, so with no constraint set none of
@@ -304,10 +387,123 @@ Breakpoints are Tailwind defaults. The phase page carries its own measure
   treatment says which are lit; position says which are on the way, and those
   are different sentences. A folded step keeps its dashed edge and strikes
   through its own cost, so the reason it was ruled out is readable on it.
-- **Phase** (`app/space/phase/[phaseId]`) — Operate. One column, the action
-  first, context in a sticky bar, the agent attached to the action it is
-  changing. See `.impeccable/critique/` for the assessment that produced this
-  composition.
+- **Milestone view** (`components/workflow/MilestoneView.tsx`, mounted by
+  `app/space/WorkspaceClient.tsx`) — Operate. What a milestone opens into from
+  the canvas: the whole window, the work on `--bg` on the left and a rail on
+  the right that never closes. The words change here and only here: on this
+  surface a milestone holds *phases* and a phase holds *tasks* (the data's
+  tasks and steps; the canvas keeps its own names).
+
+  **Three levels, one rail.** The milestone lists its phases; clicking one
+  opens that phase's tasks side by side on the track, at the task that is
+  next (or at its end card when all are done) — there is no separate list of
+  a phase's tasks; and zen lifts one task off the track. The phase list runs
+  down a single vertical station rail in the canvas's port language: filled
+  for done, a larger inked ring for Now, hollow ahead, dashed when locked. A
+  1.5px `--separator-strong` line joins the stations and 2px `--fg` ink runs
+  under every finished one; the phase in progress inks its own stretch as far as
+  its tasks have gone, with a hard-stop gradient (tasks done ÷ tasks) — a
+  progress measure, not a fade. A locked milestone marks no phase Now. The
+  heading is display weight (`clamp(2.25rem, 4.4vw, 3.75rem)`, `-0.04em`),
+  renamed in place on a 2px `--fg` rule; under it "n of m done · time left" in
+  tabular figures, and "Focus on the next task", which goes straight to zen.
+  Rows are flat — a `--fill` wash on hover, never a raised card. Under the
+  milestone's list a hairline foot names the milestones either side ("After … /
+  Then …"); once every phase is done, "Then" becomes outline pills that open
+  the next milestone.
+
+  **The track is the phase's tasks on one horizontal line, Sunsama's focus
+  mode in this world's ink.** Opening a phase lands here, its next open task
+  centred. The work area sinks to `--bg-sunken` so the one card
+  that matters rises off it: the task you are on, centred at full size on
+  `--bg-elevated` with `--shadow-2` and `--r-xl`. A 1.5px `--separator-strong`
+  rule runs from the first stop's station to the end card's far edge, with 2px
+  `--fg` ink from the first station to the next open task (both drawn as
+  translate and scaleX, never width). The rest recede by scale only, never
+  opacity: the near pair fits the room between 0.36 and 0.56, then ×0.78,
+  ×0.62, ×0.5, and the outermost pair stands placed at opacity 0 so the next
+  card slides in from where it already was. Done tasks lie flat on
+  `--bg-sunken` to the left, locked ones keep a dashed edge, receding titles
+  turn `--fg-secondary`. Each card carries its station at its left edge,
+  counter-scaled by `--scale` to hold one size whatever the card's: filled
+  done, a larger inked ring for the next open task, hollow ahead, dashed
+  locked. A receding card is read by one status line ("Done", "Locked", "Up
+  now", or its duration), counter-scaled the same way to 12px; what only the
+  centre shows and what only the sides show fold rather than swap, so the
+  card's height travels with its scale. From 768px the centre card gives way
+  (at most 520px) so the near pair always fits whole — a neighbour cut off at
+  the edge reads as a fault; below that the neighbours are blank slivers
+  carrying only their station.
+
+  The centre card: the title at display scale (`clamp(1.875rem, 3vw,
+  2.75rem)`) and itself the
+  way into zen (`.mv-card-open`: a 2px underline, transparent at rest, that
+  turns `--separator-strong` on hover), "Task n of m ·
+  duration · energy" with the edit pencil, then a clock in `--font-num` at
+  light weight that reads grey until it runs — an estimate, then a countdown —
+  in ink once it does, its progress a 2px `--fg` line beneath it. Start (the
+  primary) runs the clock and lifts the task into zen in one press, with Done
+  in outline beside it; while a task times on the track its card shows Pause
+  / Resume / Again, Done, and a ghost "Zen" button. Done slides the whole
+  track one stop. A task that can't start yet still shows its estimate in
+  grey, and "Comes after <task>" names the task in the way as a link that
+  centres it — never a dead end. Past the last task stands an end card, a stop of its own (`task=end`
+  in the URL): "Phase done." or "Milestone done." with the next phase's first
+  task or the next milestone and "All phases"; "End of this phase." with the
+  count to go and a way back when tasks remain. Key hints sit at the foot (←
+  → move, Space timer, ⌘↵ done, / ask, Esc back), a polite live region names
+  the centred task, and Esc and the trail step up one level.
+
+  **Zen is one task lifted off the track, with nothing around it but the
+  rail.** It sits on the page's own `--bg`, quieter than the track's sunken
+  ground, centred in a 46rem column: the title at display scale
+  (`clamp(2.5rem, 5.4vw, 4.75rem)`, 700, `-0.04em`, carried in by the same
+  `layoutId`), the meta line with its pencil, then the clock larger still
+  (`clamp(3.5rem, 8vw, 6rem)`), grey until it runs, its 2px `--fg` line
+  beneath. Start timer (then Pause / Resume / Again) and Done, both centred —
+  on both levels Start leads in the primary pill until the clock runs, then
+  Done takes it; a task that can't start yet links to the one in the way;
+  key hints at the foot (Space timer, ⌘↵ done, ← → tasks, / ask, "Esc back
+  to the track"). Done brings the phase's next task on in zen; after the last
+  it lands on the track's end card. The arrows trade one task for the next
+  without leaving zen. The trail gains the task as a last crumb (on a phone
+  the single back crumb reads "All tasks"), and Esc steps zen → track →
+  milestone → roadmap.
+
+  **The rail is help a glance away, never behind a button.** Full height,
+  `--mv-rail: clamp(22rem, 32vw, 34rem)` wide (set on `.mv`; the bottom
+  notice centres on the work area by the same variable), on `--bg-sunken`
+  behind a hairline: Resources first (a count, "For <phase>",
+  the links), the agent under it (Break down / Go find; a finished phase's
+  agent opens on Go find with its research suggestions). The top line is a
+  trail, not a bar, and its menu (`--shadow-3`) renames and confirms deletes
+  inline, `--danger` filling only the destructive control.
+
+  The timer shares `lib/focusSession` with the Focus Mode window and the focus
+  pill, so one session counts wherever it is shown, and a timer running
+  elsewhere is named before this one replaces it. Finishing a phase's last
+  task completes the phase in the same write. Durations come from
+  `formatDuration` in `lib/intl.ts`; figures use tabular numerals, not
+  monospace, except the running clock. Small readable text on this surface —
+  meta, counts, hints, the rail — is `--fg-secondary`, not `--fg-tertiary`.
+
+  The view lives in the URL as `/space?milestone=<id>&phase=<taskId>&task=<stepId>`,
+  with `&zen=1` when that task is lifted into zen.
+  Opening pushes one history entry and every level change replaces it, so
+  browser Back returns to the roadmap and reload returns to the same level.
+  Below 1024px the rail follows the work and the whole view scrolls as one
+  page; the top line carries "Resources (n)" / "Agent" jump pills. Below
+  640px the trail collapses to one "← <parent>" crumb on its own line and the
+  key hints drop.
+
+  The surface's one authored moment is a title that carries across levels
+  (framer-motion `layoutId`): a row's title travels up into the page heading
+  and back down into its row, the milestone heading into its trail crumb.
+  Everything else rises in once out of the house's soft blur. Reduced motion
+  is honoured through `MotionConfig reducedMotion="user"` and the view's own
+  CSS transitions stand down under `prefers-reduced-motion`.
+- **Phase** (`app/space/phase/[phaseId]`) — a redirect only. Old links and
+  bookmarks land on `/space?milestone=<id>`, in the milestone view.
 - **Focus mode** — a modal timer surface.
 
 ## Accessibility
@@ -323,6 +519,9 @@ Breakpoints are Tailwind defaults. The phase page carries its own measure
 ## Asset Provenance
 
 - **Lucide React** (MIT) — all icons.
+- **GitHub and Google marks** — the providers' own logos, redrawn as
+  single-path monochrome SVG in `components/auth/providers.tsx` for the
+  provider buttons on /sign-in and /sign-up only.
 - **Inter** (OFL) — self-hosted, the non-Apple fallback for both text and
   display roles.
 - **Images** — none; this is a text interface.

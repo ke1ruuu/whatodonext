@@ -50,8 +50,8 @@ def is_auth_error(err: BaseException) -> bool:
 
     Worth distinguishing because it is identical for every model in the pool:
     retrying the other eight only turns one instant failure into a slow one.
-    Observed in practice as `bedrock-mantle:CreateInference` being absent from
-    the caller's identity policy — eight 403s and fourteen wasted seconds.
+    Observed in practice as a 401 whose body names the API key: without this
+    check the pool turns one instant failure into eight of them.
     """
     status = (
         getattr(err, "status", None)

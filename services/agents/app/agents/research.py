@@ -6,14 +6,16 @@ ship. That constraint is the whole product value. A plausible-looking URL that
 404s is worse than no link, because the person only finds out after they have
 context-switched into a browser tab to start work.
 
-Why this is a direct Anthropic call and not a Strands agent
------------------------------------------------------------
+Why one request does all of it
+------------------------------
 ``web_search`` and ``web_fetch`` are *server-side* tools: they run on
 Anthropic's infrastructure inside the same request, so there is no tool loop to
 drive and nothing for an agent framework to orchestrate. One ``messages.create``
-does the searching, the reading, and the structured answer. Strands owns every
-other agent in this service; wrapping this one in it would add a layer with no
-work to do.
+does the searching, the reading, and the structured answer.
+
+This agent used to be the one that called the API directly while every other
+one went through a framework. The framework is gone and they all call it
+directly now, which is how this file stopped being the exception.
 
 This replaced a browser-driven implementation that drove Chromium — first a
 managed one through Bedrock AgentCore, then a local one — and scraped a search
@@ -55,7 +57,13 @@ class ResearchUnavailable(RuntimeError):
 # Capped deliberately. Uncapped, the model will keep searching until it is
 # satisfied, and measured runs reached four minutes doing it — long past the
 # point where the extra result changes what the person opens first.
-SEARCH_TOOL = {"type": "web_search_20260209", "name": "web_search", "max_uses": 4}
+SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search", "max_uses": 4}
+# `response_inclusion: "excluded"` is available on this tool version and would
+# cut output tokens by dropping the search result blocks that dynamic filtering
+# already consumed. Do not set it here. `_keep` builds its verified-URL set from
+# exactly those blocks, so excluding them empties the set and every resource is
+# dropped as unverifiable — the feature returns nothing and logs a warning per
+# link. The tokens are the price of the guarantee.
 FETCH_TOOL = {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 2}
 
 RESEARCH_MODEL = os.getenv("ANTHROPIC_RESEARCH_MODEL", "claude-opus-5")

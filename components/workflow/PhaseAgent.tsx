@@ -3,15 +3,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Globe, Layers, Loader2 } from 'lucide-react';
 import type { TaskItem } from '@/types';
-import type { Turn } from './TaskConversation';
-import { ResourceList } from './ResourceList';
 import { counted } from '@/lib/intl';
 
 /** Which capability the next message goes to. */
 export type AgentMode = 'steps' | 'research';
 
-const SUGGESTIONS: Record<AgentMode, string[]> = {
-  steps: ['Make this more granular', 'Split out the setup', 'Fewer, bigger steps'],
+/** One turn. The transcript lives for the session; what it produced persists. */
+export interface Turn {
+  id: string;
+  role: 'you' | 'agent';
+  text: string;
+  /** On an agent turn that produced steps: what it produced. */
+  steps?: string[];
+}
+
+export const SUGGESTIONS: Record<AgentMode, string[]> = {
+  steps: ['Make this more granular', 'Split out the setup', 'Fewer, bigger tasks'],
   research: ['Official docs for this', 'A video walkthrough', 'A worked example'],
 };
 
@@ -70,39 +77,27 @@ export interface PhaseAgentProps {
   busy: AgentMode | null;
   error: string | null;
   onSend: (mode: AgentMode, instruction: string) => void;
-  onRemoveResource: (resourceId: string) => void;
   /** Re-send the instruction that just failed. Absent before the first ask. */
   onRetry?: () => void;
+  /** Set while the agent is working on a different task: why this one waits. */
+  waiting?: string | null;
+  /** Lets the track move the caret here with `/`. */
+  fieldRef?: React.Ref<HTMLTextAreaElement>;
 }
 
 /**
- * The support column: what to read, and the agent that finds it.
+ * The agent, under the step it is about.
  *
- * Two things share this column because they answer the same question — what do
- * I need in hand before I can start the action named at the top. The reading
- * list sits above, because it is the answer when there is one; the agent sits
- * below, because it is how you get one.
- *
- * An earlier version of this was a fixed 720px panel holding three suggestion
- * chips and an empty log, ending five hundred pixels before the page did. The
- * emptiness was the problem, not the column — so this one is built the way a
- * task app's activity rail is: it fills the viewport, its composer is docked at
- * the bottom where a composer belongs, and the body above it is never blank.
- *
- * That last part is the whole fix. At rest the column shows what the agent has
- * already done to this action — the steps it wrote, the pages it found — so it
- * opens as a record rather than as a void waiting to be filled. The
- * conversation continues that record instead of starting it.
+ * It sits in the milestone view's rail, under the phase's resources, so asking
+ * for help never means leaving the work or opening anything: the field is
+ * always on screen. What it changes lands where you are already looking — new
+ * steps on the track above it, found links in the list beside it — so the log
+ * here only has to say what happened, not show it again.
  *
  * The mode switch stays an explicit control rather than an intent classifier,
- * for one blunt reason: breaking an action down returns in seconds, and
- * research drives a real browser for a minute or more. Guessing wrong is not a
- * wording mistake, it is a minute the person did not agree to spend.
- *
- * The transcript is session-scoped on purpose. What survives is what it
- * produced — steps on the task, links in `task_resources` — and both of those
- * render on the action itself. Storing the conversation would mean keeping a
- * record of how the plan got here that nobody reopens.
+ * for one blunt reason: breaking a task down returns in seconds, and research
+ * drives a real browser for a minute or more. Guessing wrong is not a wording
+ * mistake, it is a minute the person did not agree to spend.
  */
 export const PhaseAgent: React.FC<PhaseAgentProps> = ({
   subject,
@@ -110,16 +105,17 @@ export const PhaseAgent: React.FC<PhaseAgentProps> = ({
   busy,
   error,
   onSend,
-  onRemoveResource,
   onRetry,
+  waiting = null,
+  fieldRef,
 }) => {
-  const [mode, setMode] = useState<AgentMode>('steps');
+  /* A finished phase has nothing left to split: what the agent can still do
+     for it is find reading, so that is where it starts. */
+  const [mode, setMode] = useState<AgentMode>(subject.isCompleted ? 'research' : 'steps');
   const [draft, setDraft] = useState('');
   const logRef = useRef<HTMLDivElement>(null);
-  const fieldRef = useRef<HTMLTextAreaElement>(null);
   const [stage, resetStage] = useStage(busy === 'research');
 
-  const saved = subject.resources ?? [];
   const steps = subject.subtasks ?? [];
   /* A refinement replaces the breakdown rather than adding to it, and the
      previous steps may have been hand-edited. Say so before the send, not in
@@ -127,10 +123,9 @@ export const PhaseAgent: React.FC<PhaseAgentProps> = ({
      already cost the person the moment of surprise. */
   const willReplace = mode === 'steps' && steps.length > 0;
 
-  /* Deliberately no autofocus. The column is permanent rather than summoned,
-     and it remounts on every subject change, so grabbing the caret would pull
-     it out of whatever the person was actually doing on the left. The sparkle
-     button on a row moves the subject; it does not mean "start typing". */
+  /* Deliberately no autofocus. The field is always on screen and remounts as
+     the track moves, so grabbing the caret would pull it out of whatever the
+     person was doing; `/` is the way in from the keyboard. */
 
   // Follow the thread as it grows, the way a chat log does.
   useEffect(() => {
@@ -140,31 +135,26 @@ export const PhaseAgent: React.FC<PhaseAgentProps> = ({
 
   const send = (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || busy) return;
+    if (!trimmed || busy || waiting) return;
     resetStage();
     onSend(mode, trimmed);
     setDraft('');
   };
 
   return (
-    <aside className="pa" data-busy={busy ?? 'no'} aria-label="Agent">
-      <header className="pa-head">
-        <p className="pa-subject" title={subject.title}>
-          {subject.title}
-        </p>
-      </header>
+    <section className="pa" data-busy={busy ?? 'no'} aria-label={`Agent for ${subject.title}`}>
 
       <div className="pa-log" ref={logRef} role="log" aria-live="polite">
-        {/* No step list here. The breakdown is already on screen — in the hero
-            for the promoted action, in the row for any other — and side by side
-            in two columns a second copy is not a reminder, it is noise. What
+        {/* No step list here: the breakdown is already on the track above. What
             belongs here is the way to change it. */}
         {turns.length === 0 && !busy && (
           <div className="pa-standing">
             <p className="pa-blank">
-              {steps.length > 0
-                ? `This action has ${counted(steps.length, { one: 'step', other: 'steps' })}. Ask for a different split, or send me to find what you need to do it.`
-                : 'Nothing asked about this action yet. I can break it into steps you can start, or search the web for the docs and videos that cover it.'}
+              {subject.isCompleted
+                ? 'This phase is done. I can still find more reading on it, or re-split it if it isn’t really finished.'
+                : steps.length > 0
+                ? `This phase has ${counted(steps.length, { one: 'task', other: 'tasks' })}. Ask for a different split, or send me to find what you need to do it.`
+                : 'Nothing asked about this phase yet. I can break it into tasks you can start, or search the web for the docs and videos that cover it.'}
             </p>
 
             {/* Openings, not decoration: three ways in for someone who does
@@ -177,6 +167,7 @@ export const PhaseAgent: React.FC<PhaseAgentProps> = ({
                   key={suggestion}
                   type="button"
                   className="pa-chip"
+                  disabled={Boolean(waiting)}
                   onClick={() => send(suggestion)}
                 >
                   {suggestion}
@@ -198,16 +189,13 @@ export const PhaseAgent: React.FC<PhaseAgentProps> = ({
                 </ol>
               )}
 
-              {turn.resources && turn.resources.length > 0 && (
-                <ResourceList resources={turn.resources} />
-              )}
             </div>
           ))}
 
           {busy && (
             <p className="pa-text pa-working">
               <Loader2 className="pa-spin h-3.5 w-3.5" aria-hidden />
-              {busy === 'research' ? stage : 'Working out the steps…'}
+              {busy === 'research' ? stage : 'Working out the tasks…'}
             </p>
           )}
 
@@ -245,12 +233,16 @@ export const PhaseAgent: React.FC<PhaseAgentProps> = ({
 
         {/* What the next send will cost, stated before it is spent — a minute
             of waiting, or the steps that are there now. */}
-        {!busy && (willReplace || mode === 'research') && (
-          <p className="pa-note">
-            {willReplace
-              ? `Replaces the ${counted(steps.length, { one: 'step', other: 'steps' })} on this action. You can undo it.`
-              : 'Searches the web · usually under a minute'}
-          </p>
+        {waiting ? (
+          <p className="pa-note">{waiting}</p>
+        ) : (
+          !busy && (willReplace || mode === 'research') && (
+            <p className="pa-note">
+              {willReplace
+                ? `Replaces the ${counted(steps.length, { one: 'task', other: 'tasks' })} in this phase. You can undo it.`
+                : 'Searches the web · usually under a minute'}
+            </p>
+          )
         )}
 
       <form
@@ -271,7 +263,7 @@ export const PhaseAgent: React.FC<PhaseAgentProps> = ({
               ? `Ask the agent to break down: ${subject.title}`
               : `Ask the agent to research: ${subject.title}`
           }
-          disabled={busy !== null}
+          disabled={busy !== null || Boolean(waiting)}
           onChange={(event) => {
             setDraft(event.target.value);
             // Grow to fit, up to the cap the stylesheet sets.
@@ -282,7 +274,7 @@ export const PhaseAgent: React.FC<PhaseAgentProps> = ({
           onKeyDown={(event) => {
             // Enter sends; Shift+Enter is a newline — the convention every chat
             // field in the world already taught the user.
-            if (event.key === 'Enter' && !event.shiftKey) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               send(draft);
             }
@@ -291,33 +283,20 @@ export const PhaseAgent: React.FC<PhaseAgentProps> = ({
         <button
           type="submit"
           className="pa-send"
-          disabled={busy !== null || !draft.trim()}
+          disabled={busy !== null || Boolean(waiting) || !draft.trim()}
           title={
             mode === 'research' ? 'Search the web — takes a moment' : 'Break this down'
           }
         >
           <ArrowUp className="h-3.5 w-3.5" aria-hidden />
           <span className="sr-only">
-            {mode === 'research' ? 'Research this action' : 'Break this action down'}
+            {mode === 'research' ? 'Research this phase' : 'Break this phase down'}
           </span>
         </button>
       </form>
 
       </div>
 
-      {/* Reading material, at the foot of the column. Below the thread rather
-          than above it: the conversation is what you are doing, and this is
-          what it produced — output belongs after the thing that made it. The
-          composer stays docked to the thread it belongs to. */}
-      {saved.length > 0 && (
-        <section className="pa-read">
-          <h3 className="pa-read-head">
-            To read first
-            <span className="pa-read-count">{saved.length}</span>
-          </h3>
-          <ResourceList resources={saved} onRemove={onRemoveResource} />
-        </section>
-      )}
-    </aside>
+    </section>
   );
 };

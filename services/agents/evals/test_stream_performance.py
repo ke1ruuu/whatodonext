@@ -14,10 +14,48 @@ class SampleOutput(BaseModel):
     title: str
 
 
-class SlowAgent:
-    async def stream_async(self, *_args, **_kwargs):
-        await asyncio.sleep(0.05)
-        yield {"result": SimpleNamespace(structured_output=SampleOutput(title="late"))}
+class SlowStream:
+    """Stands in for `client().messages.stream(...)`.
+
+    The SDK hands back one object that is an async context manager, an async
+    iterator of events, and the owner of `get_final_message()`. That trio is
+    the entire surface `stream_structured` touches, so it is all this fakes —
+    faking more would be asserting on the SDK rather than on our code.
+    """
+
+    def __init__(self, delay: float = 0.05):
+        self._delay = delay
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+    def __aiter__(self):
+        return self._events()
+
+    async def _events(self):
+        await asyncio.sleep(self._delay)
+        yield SimpleNamespace(type="text", text="late")
+
+    async def get_final_message(self):
+        return SimpleNamespace(
+            stop_reason="end_turn",
+            content=[SimpleNamespace(parsed_output=SampleOutput(title="late"))],
+        )
+
+
+def _client_returning(stream: SlowStream):
+    """A stub `runner.client` whose `.messages.stream(...)` yields `stream`.
+
+    Not an AsyncMock: `messages.stream()` is a sync call returning the context
+    manager, and an AsyncMock would hand back a coroutine that `async with`
+    rejects.
+    """
+    return lambda: SimpleNamespace(
+        messages=SimpleNamespace(stream=lambda **_kwargs: stream)
+    )
 
 
 class StreamPerformanceTests(unittest.IsolatedAsyncioTestCase):
@@ -44,7 +82,7 @@ class StreamPerformanceTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch.object(runner, "_candidates", new_callable=AsyncMock,
                          return_value=("primary", ["primary"])),
-            patch.object(runner, "_build_agent", return_value=(SlowAgent(), None)),
+            patch.object(runner, "client", _client_returning(SlowStream())),
         ):
             with self.assertRaisesRegex(runner.AgentUnavailable, "timed out"):
                 async for _ in runner.stream_structured(
@@ -60,7 +98,7 @@ class StreamPerformanceTests(unittest.IsolatedAsyncioTestCase):
             patch.object(runner, "_HEARTBEAT_INTERVAL_S", 0.005),
             patch.object(runner, "_candidates", new_callable=AsyncMock,
                          return_value=("primary", ["primary"])),
-            patch.object(runner, "_build_agent", return_value=(SlowAgent(), None)),
+            patch.object(runner, "client", _client_returning(SlowStream())),
         ):
             events = [event async for event in runner.stream_structured(
                 agent_name="test", system_prompt="", prompt="", schema=SampleOutput,

@@ -5,7 +5,7 @@
 The research agent is the one place in this product that leaves the model's own
 knowledge, and it does it with Anthropic's server-side web search rather than a
 browser of its own. That is a much shorter failure list than the browser it
-replaced — no AWS account, no IAM grant, no Chromium download — but it is not
+replaced — no browser to drive, nothing to install — but it is not
 empty: the key has to be set, the model has to be one the search tool supports,
 and the account has to have web search enabled.
 

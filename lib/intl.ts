@@ -65,3 +65,18 @@ export function formatNumber(value: number, options?: Intl.NumberFormatOptions):
     ? new Intl.NumberFormat(UI_LOCALE, options).format(value)
     : numberFormat.format(value);
 }
+
+/**
+ * A duration, the one way the roadmap writes it: "25m", "1h", "1h 20m".
+ *
+ * The canvas and the milestone sheet used to disagree — "80m" on a card and
+ * "1 h 20 min" beside it in the sheet — so the same task read as two
+ * different sizes depending on where you looked.
+ */
+export function formatDuration(minutes: number): string {
+  const total = Math.max(0, Math.round(minutes));
+  if (total < 60) return `${total}m`;
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}

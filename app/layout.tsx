@@ -92,6 +92,25 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${inter.variable} ${hand.variable}`} suppressHydrationWarning>
+      <head>
+        {/* Appearance, before first paint.
+
+            `.dark` used to be set only by the workspace, on mount — so every
+            other route in the app rendered light regardless of the machine's
+            setting, and moving between them flashed. Setting it here covers
+            all of them at once and covers it early enough that nothing is
+            painted in the wrong appearance first.
+
+            Deliberately inline and deliberately not React: a component cannot
+            run before the document paints, which is the entire requirement. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{if(matchMedia('(prefers-color-scheme: dark)').matches)" +
+              "document.documentElement.classList.add('dark')}catch(e){}",
+          }}
+        />
+      </head>
       <body className="min-h-screen">
         <RouteCursor />
         <ClerkProvider>

@@ -9,7 +9,7 @@ import React, {
   useSyncExternalStore,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { useClerk } from '@clerk/nextjs';
 import { Goal, Milestone, TaskItem, FilterOptions, UserStats } from '@/types';
@@ -32,53 +32,45 @@ import {
   toggleTaskAction,
   updateUserStatsAction,
   addMilestoneAction,
-  replaceSubtasksAction,
   updateMilestoneAction,
-  updateMilestonePositionAction,
   addPhaseDependencyAction,
   removePhaseDependencyAction,
   deletePhaseAction,
 } from '@/app/actions/goals';
 import { calculateGoalProgress } from '@/lib/goalProgress';
 import { buildWorkflowGraph } from '@/lib/workflowGraph';
-import { effectiveDependencies, isProtected, wouldCycle } from '@/lib/phaseGraph';
+import type { Level as CanvasLevel } from '@/lib/canvasTree';
+import { useShortcuts } from '@/lib/useKeymap';
+import {
+  effectiveDependencies,
+  isProtected,
+  wouldCycle,
+} from '@/lib/phaseGraph';
 import { soundFX } from '@/lib/soundFX';
 import { Booting } from '@/components/Booting';
 import { Dock } from '@/components/Dock';
 import { GoalSidebar } from '@/components/GoalSidebar';
-import { QuickFilterBar } from '@/components/QuickFilterBar';
 import { RoadmapCanvas } from '@/components/workflow/RoadmapCanvas';
-import type { Turn } from '@/components/workflow/TaskConversation';
-import { counted } from '@/lib/intl';
-import { breakDownTaskWithAIAction } from '@/app/actions/ai';
 import { FocusPill } from '@/components/FocusPill';
 import { Pencil } from 'lucide-react';
 
-const PhaseInspector = dynamic(() => import('@/components/workflow/PhaseInspector').then((m) => m.PhaseInspector));
+const MilestoneView = dynamic(() => import('@/components/workflow/MilestoneView').then((m) => m.MilestoneView));
 const EditGoalModal = dynamic(() => import('@/components/EditGoalModal').then((m) => m.EditGoalModal));
 const EditTaskModal = dynamic(() => import('@/components/EditTaskModal').then((m) => m.EditTaskModal));
 const FocusModeModal = dynamic(() => import('@/components/FocusModeModal').then((m) => m.FocusModeModal));
-const StatsModal = dynamic(() => import('@/components/StatsModal').then((m) => m.StatsModal));
 const CommandPalette = dynamic(() => import('@/components/CommandPalette').then((m) => m.CommandPalette));
 
 const emptySubscribe = () => () => {};
-/** The sheet's own width, matching `clamp(420px, 58vw, 1040px)` in the CSS. */
-function sheetWidth(): number {
-  if (typeof window === 'undefined') return 720;
-  return Math.round(Math.min(Math.max(window.innerWidth * 0.58, 420), 1040));
-}
-
 /** The band the dock occupies, matching its CSS at both breakpoints. */
 function dockBand(): number {
   if (typeof window === 'undefined') return 80;
   return window.innerWidth < 640 ? 68 : 80;
 }
 
-
-const STEP = { one: 'step', other: 'steps' };
-
-export default function WorkspaceClient({ initialData }: {
+export default function WorkspaceClient({ initialData, openedOnMilestone = false }: {
   initialData: { goals: Goal[]; stats: UserStats; selectedGoalId: string | null };
+  /** The page was opened on a milestone, so the server picked the goal that holds it. */
+  openedOnMilestone?: boolean;
 }) {
   const router = useRouter();
   const { signOut } = useClerk();
@@ -91,6 +83,7 @@ export default function WorkspaceClient({ initialData }: {
 
   const [goals, setGoals] = useState<Goal[]>(initialData.goals);
   const [activeGoalId, setActiveGoalId] = useState<string | null>(() => {
+    if (openedOnMilestone && initialData.selectedGoalId) return initialData.selectedGoalId;
     const saved = loadActiveGoalId();
     return saved && initialData.goals.some((goal) => goal.id === saved)
       ? saved : initialData.selectedGoalId ?? initialData.goals[0]?.id ?? null;
@@ -99,6 +92,7 @@ export default function WorkspaceClient({ initialData }: {
   const [userStats, setUserStats] = useState<UserStats>(initialData.stats);
   const lastSyncedStats = useRef(JSON.stringify(userStats));
   const [isLoading, setIsLoading] = useState<boolean>(() => {
+    if (openedOnMilestone && initialData.selectedGoalId) return false;
     const saved = loadActiveGoalId();
     return Boolean(saved && saved !== initialData.selectedGoalId &&
       initialData.goals.some((goal) => goal.id === saved));
@@ -115,7 +109,6 @@ export default function WorkspaceClient({ initialData }: {
 
   // UI modal states
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isDesktop, setIsDesktop] = useState(false);
   const [isEditGoalModalOpen, setIsEditGoalModalOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [isEditTaskModalOpen, setIsEditTaskModalOpen] = useState(false);
@@ -128,7 +121,6 @@ export default function WorkspaceClient({ initialData }: {
   useEffect(() => {
     reconcileFocusGoals(goals.map((goal) => goal.id));
   }, [goals]);
-  const [isStatsModalOpen, setIsStatsModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
   /* Canvas selection, stamped with the goal it belongs to.
@@ -136,20 +128,10 @@ export default function WorkspaceClient({ initialData }: {
      derivation rather than by an effect that fires a render too late — a phase
      id from the last roadmap names nothing in this one, and for one frame the
      panel would have shown it. */
-  const [selection, setSelection] = useState<{
-    goalId: string;
-    phaseId: string;
-    renaming: boolean;
-    confirmingDelete: boolean;
-  } | null>(null);
+  const [selection, setSelection] = useState<{ goalId: string; phaseId: string } | null>(null);
+  /* A milestone just added, named on the canvas card itself. */
+  const [renameRequest, setRenameRequest] = useState<string | null>(null);
   const [canvasNotice, setCanvasNotice] = useState<string | null>(null);
-
-  /* The agent conversation in the sheet. Session-scoped: what persists is the
-     breakdown it produces, on the task and on the canvas. */
-  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [detailBusy, setDetailBusy] = useState(false);
-  const [detailError, setDetailError] = useState<string | null>(null);
 
   // The server supplied the first roadmap. Restore a different local
   // selection only when needed, fetching just that goal's details.
@@ -158,7 +140,7 @@ export default function WorkspaceClient({ initialData }: {
     const first = initialData.goals[0];
     if (!first) return;
     const serverSelectedId = initialData.selectedGoalId ?? first.id;
-    if (!savedId || !initialData.goals.some((goal) => goal.id === savedId)) {
+    if (openedOnMilestone || !savedId || !initialData.goals.some((goal) => goal.id === savedId)) {
       saveActiveGoalId(serverSelectedId);
       return;
     }
@@ -178,7 +160,7 @@ export default function WorkspaceClient({ initialData }: {
       if (alive) setIsLoading(false);
     });
     return () => { alive = false; };
-  }, [initialData.goals, initialData.selectedGoalId]);
+  }, [initialData.goals, initialData.selectedGoalId, openedOnMilestone]);
 
   /* Persist only values that differ from the last server snapshot or write. */
   useEffect(() => {
@@ -213,15 +195,6 @@ export default function WorkspaceClient({ initialData }: {
     document.documentElement.classList.toggle('dark', isDarkMode);
   }, [isDarkMode]);
 
-  // Which sidebar the toggle is talking to
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1024px)');
-    const sync = () => setIsDesktop(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, []);
-
   /* Creating a goal is a page now, not a modal — one question at a time needs
      room, a URL you can land on, and a back button that means something. */
   const openNewGoal = useCallback(() => {
@@ -253,30 +226,6 @@ export default function WorkspaceClient({ initialData }: {
     soundFX.playClick();
   }, []);
 
-  // Global Keyboard Shortcuts
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Cmd+K or Ctrl+K for Command Palette
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        soundFX.playClick();
-        setIsCommandPaletteOpen((prev) => !prev);
-      }
-      // Cmd+N or Ctrl+N for New Goal
-      if ((e.metaKey || e.ctrlKey) && e.key === 'n') {
-        e.preventDefault();
-        openNewGoal();
-      }
-      // Cmd+\ toggles the sidebar
-      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
-        e.preventDefault();
-        handleToggleSidebar();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleToggleSidebar, openNewGoal]);
 
   // Active Goal object
   const activeGoal = useMemo(() => {
@@ -310,63 +259,72 @@ export default function WorkspaceClient({ initialData }: {
   const live = selection && selection.goalId === activeGoalKey ? selection : null;
   const selectedPhaseId = live?.phaseId ?? null;
 
-  const selectedPhase = useMemo(
-    () =>
-      workflowGraph.phases.find((p) => p.milestone.id === selectedPhaseId) ??
-      null,
-    [workflowGraph, selectedPhaseId]
-  );
-
-  /** Select a phase, optionally opening straight into rename or delete. */
+  /** Select a node on the canvas: a milestone, a task or a step. */
   const selectPhase = useCallback(
-    (
-      phaseId: string | null,
-      mode?: { renaming?: boolean; confirmingDelete?: boolean }
-    ) => {
-      if (!phaseId || !activeGoalKey) {
-        setSelection(null);
-        setDetailTaskId(null);
-        setTurns([]);
-        setDetailError(null);
-        return;
-      }
-      setSelection((prev) => {
-        // A conversation belongs to one action inside one phase.
-        if (prev?.phaseId !== phaseId) {
-          setDetailTaskId(null);
-          setTurns([]);
-          setDetailError(null);
-        }
-        return {
-          goalId: activeGoalKey,
-          phaseId,
-          renaming: Boolean(mode?.renaming),
-          confirmingDelete: Boolean(mode?.confirmingDelete),
-        };
-      });
+    (phaseId: string | null) => {
+      setSelection(phaseId && activeGoalKey ? { goalId: activeGoalKey, phaseId } : null);
     },
     [activeGoalKey]
   );
 
-  /* The inspector is a floating panel, so the canvas is told how much of its
-     right edge is spoken for and frames the drawing into what is left. Below
-     1024px the panel is a bottom sheet and takes no width at all. */
-  /* What the floating chrome is occupying, so the canvas frames the drawing
-     into what is actually visible.
+  /* The milestone open in the focus view, and how far into it: `phase` is the
+     phase open (a task, in the data), `task` the task centred on its track
+     (one of its steps), and `zen=1` that task lifted out into zen. All of it lives in the URL rather than in state, so a reload comes
+     back to the same place and the old `/space/phase/<id>` links have somewhere
+     to land. Opening pushes one history entry; moving between levels inside
+     replaces it, so Back always means "back to the roadmap". */
+  const searchParams = useSearchParams();
+  const openMilestoneId = searchParams.get('milestone');
+  const openPartId = searchParams.get('phase');
+  const openLeafId = searchParams.get('task');
+  const openZen = searchParams.get('zen') === '1';
+  const openPhase = useMemo(
+    () => workflowGraph.phases.find((p) => p.milestone.id === openMilestoneId) ?? null,
+    [workflowGraph, openMilestoneId]
+  );
+  /* Whether the entry we would go back to is the canvas we pushed from. A view
+     reached by reload or by link has nothing behind it to go back to. */
+  const pushedView = useRef(false);
 
-     The dock is in here unconditionally — it sits on the drawing at all times,
-     and without its band a fit parks the first phase underneath it. `window`
-     is guarded rather than left to `selectedPhase` being null on the server:
-     this hook runs before the loading early-return. */
-  const canvasInset = useMemo(() => {
-    const left = dockBand();
-    if (!selectedPhase || typeof window === 'undefined') {
-      return { left, right: 0, bottom: 0 };
+  const openMilestone = useCallback(
+    (phaseId: string) => {
+      const url = `/space?milestone=${encodeURIComponent(phaseId)}`;
+      // Moving from one milestone to the next is still one visit to the view.
+      if (openMilestoneId) {
+        window.history.replaceState(null, '', url);
+      } else {
+        window.history.pushState(null, '', url);
+        pushedView.current = true;
+      }
+    },
+    [openMilestoneId]
+  );
+
+  const navigateMilestone = useCallback(
+    (to: { part: string | null; leaf: string | null; zen?: boolean }) => {
+      if (!openMilestoneId) return;
+      const query = new URLSearchParams({ milestone: openMilestoneId });
+      if (to.part) query.set('phase', to.part);
+      if (to.part && to.leaf) query.set('task', to.leaf);
+      if (to.part && to.leaf && to.zen) query.set('zen', '1');
+      window.history.replaceState(null, '', `/space?${query.toString()}`);
+    },
+    [openMilestoneId]
+  );
+
+  const closeMilestone = useCallback(() => {
+    if (pushedView.current) {
+      pushedView.current = false;
+      window.history.back();
+    } else {
+      window.history.replaceState(null, '', '/space');
     }
-    return isDesktop
-      ? { left, right: sheetWidth() + 32, bottom: 0 }
-      : { left, right: 0, bottom: Math.round(window.innerHeight * 0.86) };
-  }, [selectedPhase, isDesktop]);
+  }, []);
+
+  /* What the chrome is occupying, so the canvas frames the drawing into what
+     is actually visible: the dock, which sits on the drawing at all times —
+     without its band a fit parks the first milestone underneath it. */
+  const canvasInset = useMemo(() => ({ left: dockBand(), right: 0, bottom: 0 }), []);
 
   const say = useCallback((message: string) => {
     setCanvasNotice(message);
@@ -383,22 +341,6 @@ export default function WorkspaceClient({ initialData }: {
       setGoals((prev) => prev.map((g) => (g.id === activeGoalKey ? fn(g) : g)));
     },
     [activeGoalKey]
-  );
-
-  const handleMovePhase = useCallback(
-    (phaseId: string, x: number, y: number) => {
-      patchActiveGoal((goal) => ({
-        ...goal,
-        milestones: goal.milestones.map((m) =>
-          m.id === phaseId ? { ...m, canvasX: x, canvasY: y } : m
-        ),
-      }));
-      // One write per gesture: the canvas calls this on drop, not on drag.
-      updateMilestonePositionAction(phaseId, x, y).catch((err) =>
-        console.error('Failed to save phase position:', err)
-      );
-    },
-    [patchActiveGoal]
   );
 
   const handleConnectPhases = useCallback(
@@ -466,14 +408,16 @@ export default function WorkspaceClient({ initialData }: {
   );
 
   /**
-   * A phase made on the canvas, at the point the wire was dropped.
+   * A milestone made on the canvas.
    *
-   * It opens already selected and already renaming, because "New phase" is a
+   * No coordinates any more: the tree lays itself out, so a new milestone joins
+   * the end of the roadmap rather than landing wherever a pointer was. It opens
+   * already selected and already renaming, because "New milestone" is a
    * placeholder nobody wants to keep and the next thing anyone does is type
    * over it.
    */
   const handleCreatePhase = useCallback(
-    async (at: { x: number; y: number }, fromId?: string) => {
+    async (fromId?: string) => {
       if (!activeGoal) return;
       const goalId = activeGoal.id;
       const before = effectiveDependencies(activeGoal);
@@ -483,13 +427,11 @@ export default function WorkspaceClient({ initialData }: {
       const milestone: Milestone = {
         id,
         goalId,
-        title: 'New phase',
+        title: 'New milestone',
         order:
           activeGoal.milestones.reduce((max, m) => Math.max(max, m.order), 0) + 1,
         isCompleted: false,
         tasks: [],
-        canvasX: Math.round(at.x),
-        canvasY: Math.round(at.y),
       };
 
       patchActiveGoal((goal) => ({
@@ -497,7 +439,8 @@ export default function WorkspaceClient({ initialData }: {
         milestones: [...goal.milestones, milestone],
         dependencies: fromId ? [...before, { fromId, toId: id }] : before,
       }));
-      selectPhase(id, { renaming: true });
+      selectPhase(id);
+      setRenameRequest(id);
       soundFX.playPop();
 
       const created = await addMilestoneAction(milestone);
@@ -535,6 +478,113 @@ export default function WorkspaceClient({ initialData }: {
       );
     },
     [patchActiveGoal]
+  );
+
+  /**
+   * Rename anything, from the node itself.
+   *
+   * One entry point for every level of the tree: the card being edited knows
+   * which kind it is and the store does the dispatch. Optimistic, then
+   * persisted — a rename that waits for a round trip before the letters
+   * appear is a text field that stutters. The root is the goal, renamed from
+   * the caption's edit button rather than on the canvas.
+   */
+  const handleRenameNode = useCallback(
+    (kind: CanvasLevel, id: string, title: string) => {
+      if (kind === 'roadmap') return;
+      if (kind === 'milestone') {
+        handleRenamePhase(id, title);
+        return;
+      }
+      // A task and a micro-step are the same row in the same table.
+      patchActiveGoal((goal) => ({
+        ...goal,
+        milestones: goal.milestones.map((m) => ({
+          ...m,
+          tasks: (m.tasks ?? []).map((t) =>
+            t.id === id
+              ? { ...t, title }
+              : {
+                  ...t,
+                  subtasks: t.subtasks?.map((sub) =>
+                    sub.id === id ? { ...sub, title } : sub
+                  ),
+                }
+          ),
+        })),
+      }));
+      updateTaskAction(id, { title }).catch((err) =>
+        console.error('Failed to rename task:', err)
+      );
+    },
+    [handleRenamePhase, patchActiveGoal]
+  );
+
+  /**
+   * Siblings, reordered.
+   *
+   * Sent as the whole new order under one parent rather than a moved id and
+   * an index: the canvas already knows the final arrangement, and renumbering
+   * from it is one pass that cannot disagree with what was on screen.
+   */
+  const handleReorderNodes = useCallback(
+    (kind: CanvasLevel, parentId: string | undefined, ids: string[]) => {
+      const rank = new Map(ids.map((id, i) => [id, i] as const));
+
+      if (kind === 'milestone') {
+        patchActiveGoal((goal) => ({
+          ...goal,
+          milestones: goal.milestones
+            .map((m) => (rank.has(m.id) ? { ...m, order: rank.get(m.id)! } : m))
+            .sort((a, b) => a.order - b.order),
+        }));
+        ids.forEach((id, i) =>
+          updateMilestoneAction(id, { order: i }).catch((err) =>
+            console.error('Failed to reorder milestone:', err)
+          )
+        );
+        return;
+      }
+
+      const renumber = (list: TaskItem[]): TaskItem[] =>
+        list
+          .map((t) => (rank.has(t.id) ? { ...t, order: rank.get(t.id)! } : t))
+          .sort((a, b) => a.order - b.order);
+
+      patchActiveGoal((goal) => ({
+        ...goal,
+        milestones: goal.milestones.map((m) =>
+          kind === 'task' && m.id === parentId
+            ? { ...m, tasks: renumber(m.tasks ?? []) }
+            : {
+                ...m,
+                tasks: (m.tasks ?? []).map((t) =>
+                  kind === 'step' && t.id === parentId
+                    ? { ...t, subtasks: renumber(t.subtasks ?? []) }
+                    : t
+                ),
+              }
+        ),
+      }));
+      ids.forEach((id, i) =>
+        updateTaskAction(id, { order: i }).catch((err) =>
+          console.error('Failed to reorder task:', err)
+        )
+      );
+    },
+    [patchActiveGoal]
+  );
+
+  /** Add a milestone — gated after `afterId` when it came from one. */
+  const handleCreateNode = useCallback(
+    (kind: CanvasLevel, afterId: string | undefined) => {
+      if (kind === 'milestone') {
+        void handleCreatePhase(afterId);
+        return;
+      }
+      say(`Adding a ${kind} here is not wired up yet.`);
+    },
+    [handleCreatePhase, say]
   );
 
   const handleDeletePhase = useCallback(
@@ -581,110 +631,14 @@ export default function WorkspaceClient({ initialData }: {
     [activeGoal, patchActiveGoal, say, selectPhase]
   );
 
-  /* ---- detailing an action with the agent ---------------------------- */
-
-  /** A new action clears the transcript: the conversation is about one task. */
-  const handleDetailTaskChange = useCallback((taskId: string | null) => {
-    setDetailTaskId(taskId);
-    setTurns([]);
-    setDetailError(null);
-  }, []);
-
-  /**
-   * Ask the agent to break a task down, then keep the result.
-   *
-   * The previous steps go with the request, so a second instruction refines the
-   * breakdown rather than producing an unrelated one. Replacing rather than
-   * appending is deliberate: the conversation is iterating toward one set of
-   * steps, and appending would leave the discarded attempt on the task and on
-   * the canvas.
-   */
-  const handleAskAgent = useCallback(
-    async (task: TaskItem, instruction: string) => {
-      if (!activeGoal) return;
-      const phase = workflowGraph.phases.find((p) =>
-        (p.milestone.tasks || []).some((t) => t.id === task.id)
-      );
-      if (!phase) return;
-
-      const turnId = `${Date.now().toString(36)}`;
-      setTurns((prev) => [
-        ...prev,
-        { id: `${turnId}-you`, role: 'you', text: instruction },
-      ]);
-      setDetailBusy(true);
-      setDetailError(null);
-
-      const previous = (task.subtasks ?? []).map((sub) => sub.title);
-      const replaced = task.subtasks ?? [];
-
-      try {
-        const steps = await breakDownTaskWithAIAction(
-          task,
-          activeGoal.title,
-          phase.milestone.title,
-          instruction,
-          previous
-        );
-
-        if (!steps.length) {
-          setDetailError('The agent came back with no steps. Try rephrasing.');
-          return;
-        }
-
-        patchActiveGoal((goal) => ({
-          ...goal,
-          milestones: goal.milestones.map((m) => ({
-            ...m,
-            tasks: m.tasks.map((t) =>
-              t.id === task.id ? { ...t, subtasks: steps } : t
-            ),
-          })),
-        }));
-        soundFX.playPop();
-
-        const saved = await replaceSubtasksAction(
-          task.id, replaced.map((old) => old.id), steps
-        );
-        if (!saved) throw new Error('Could not save the new breakdown');
-
-        setTurns((prev) => [
-          ...prev,
-          {
-            id: `${turnId}-agent`,
-            role: 'agent',
-            text: previous.length
-              ? `Reworked into ${counted(steps.length, STEP)}.`
-              : `Broke this into ${counted(steps.length, STEP)}.`,
-            steps: steps.map((step) => step.title),
-          },
-        ]);
-      } catch (err) {
-        console.error('Failed to detail task with the agent:', err);
-        setDetailError(
-          'Could not reach the roadmap agent. Your steps are unchanged.'
-        );
-        patchActiveGoal((goal) => ({
-          ...goal,
-          milestones: goal.milestones.map((m) => ({
-            ...m,
-            tasks: m.tasks.map((t) =>
-              t.id === task.id ? { ...t, subtasks: replaced } : t
-            ),
-          })),
-        }));
-      } finally {
-        setDetailBusy(false);
-      }
+  const handleDeleteNode = useCallback(
+    (kind: CanvasLevel, id: string) => {
+      // The canvas menu has already asked; deleting is confirmed there.
+      if (kind === 'milestone') return void handleDeletePhase(id);
+      say(`Deleting a ${kind} from the canvas is not wired up yet.`);
     },
-    [activeGoal, workflowGraph, patchActiveGoal]
+    [handleDeletePhase, say]
   );
-
-  const handleOpenPhasePage = useCallback(
-    (phaseId: string) => router.push(`/space/phase/${phaseId}`),
-    [router]
-  );
-
 
   // Select a Goal
   const handleSelectGoal = useCallback(async (goalId: string) => {
@@ -854,6 +808,32 @@ export default function WorkspaceClient({ initialData }: {
 
   // Delete Subtask
 
+  /* Count finished work and carry the streak. Pure: React runs a state
+     updater during render — twice in development — so a server action fired
+     in here dispatched a router update in the middle of rendering this
+     component. Persisting happens in one effect above, which is also the only
+     place that needs to know how. */
+  const creditCompletions = useCallback((count: number) => {
+    const today = new Date().toISOString().split('T')[0];
+    setUserStats((prev) => {
+      let newStreak = prev.streakDays;
+      if (!prev.lastActiveDate) {
+        newStreak = 1;
+      } else if (prev.lastActiveDate === today) {
+        newStreak = Math.max(1, prev.streakDays);
+      } else {
+        const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
+        newStreak = prev.lastActiveDate === yesterday ? prev.streakDays + 1 : 1;
+      }
+      return {
+        ...prev,
+        completedTasksCount: prev.completedTasksCount + count,
+        streakDays: newStreak,
+        lastActiveDate: today,
+      };
+    });
+  }, []);
+
   // Toggle or Complete Task with accurate streak calculation
   const handleToggleTask = useCallback(async (taskId: string) => {
     if (!activeGoal) return;
@@ -904,35 +884,48 @@ export default function WorkspaceClient({ initialData }: {
       console.error('Failed to toggle task in database:', err)
     );
 
-    if (justCompleted) {
-      const today = new Date().toISOString().split('T')[0];
-      /* Pure. React runs a state updater during render — twice in development —
-         so a server action fired in here dispatched a router update in the
-         middle of rendering this component. Persisting happens in one effect
-         below, which is also the only place that needs to know how. */
-      setUserStats((prev) => {
-        let newStreak = prev.streakDays;
-        if (!prev.lastActiveDate) {
-          newStreak = 1;
-        } else if (prev.lastActiveDate === today) {
-          newStreak = Math.max(1, prev.streakDays);
-        } else {
-          const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-          if (prev.lastActiveDate === yesterday) {
-            newStreak = prev.streakDays + 1;
-          } else {
-            newStreak = 1;
-          }
-        }
-        return {
-          ...prev,
-          completedTasksCount: prev.completedTasksCount + 1,
-          streakDays: newStreak,
-          lastActiveDate: today,
-        };
-      });
-    }
-  }, [activeGoal]);
+    if (justCompleted) creditCompletions(1);
+  }, [activeGoal, creditCompletions]);
+
+  /**
+   * Set several tasks done or not done in one write.
+   *
+   * The milestone view finishes a task's last step and the task with it. Two calls
+   * to the toggle above would each rebuild the goal from the same snapshot and
+   * the second would undo the first, so this one is a functional update over
+   * an explicit state rather than a flip.
+   */
+  const handleSetDone = useCallback(
+    (ids: string[], done: boolean) => {
+      if (!ids.length) return;
+      const set = new Set(ids);
+      const completedAt = done ? new Date().toISOString() : undefined;
+      const mark = (t: TaskItem): TaskItem =>
+        set.has(t.id) ? { ...t, isCompleted: done, completedAt } : t;
+      patchActiveGoal((goal) => ({
+        ...goal,
+        updatedAt: new Date().toISOString(),
+        milestones: goal.milestones.map((m) => ({
+          ...m,
+          tasks: m.tasks.map((t) => mark({ ...t, subtasks: t.subtasks?.map(mark) })),
+        })),
+      }));
+      for (const id of ids) {
+        toggleTaskAction(id, done, completedAt).catch((err) =>
+          console.error('Failed to save completion:', err)
+        );
+      }
+      if (done) creditCompletions(ids.length);
+    },
+    [patchActiveGoal, creditCompletions]
+  );
+
+  const handleBankFocus = useCallback((minutes: number) => {
+    setUserStats((prev) => ({
+      ...prev,
+      totalFocusMinutes: prev.totalFocusMinutes + minutes,
+    }));
+  }, []);
 
   // Complete task with focus minutes from Focus Mode
   const handleCompleteTaskFromFocus = useCallback(async (taskId: string, focusMinutesSpent: number) => {
@@ -1023,6 +1016,55 @@ export default function WorkspaceClient({ initialData }: {
     }
   };
 
+  /* Everything the window answers to, bound by name rather than by key.
+
+     The canvas owns the rest — fit, zoom, fold, branch — because those need a
+     viewport and a selection that only exist inside it. Both sets read the
+     same map, so the settings page is the single place either of them
+     changes.
+
+     A modal takes the whole set out of play: every one of them has its own
+     Escape and its own focus trap, and a shortcut that switched goals behind
+     an open dialog would leave it editing something that is no longer there. */
+  const goalOrder = useMemo(() => goals.map((g) => g.id), [goals]);
+  const stepGoal = useCallback(
+    (delta: number) => {
+      if (goalOrder.length < 2 || !activeGoal) return;
+      const at = goalOrder.indexOf(activeGoal.id);
+      const next = goalOrder[(at + delta + goalOrder.length) % goalOrder.length];
+      if (next && next !== activeGoal.id) handleSelectGoal(next);
+    },
+    [activeGoal, goalOrder, handleSelectGoal]
+  );
+
+  useShortcuts(
+    {
+      palette: () => {
+        soundFX.playClick();
+        setIsCommandPaletteOpen((prev) => !prev);
+      },
+      newGoal: () => openNewGoal(),
+      settings: () => router.push('/space/settings'),
+      toggleSidebar: () => handleToggleSidebar(),
+      nextGoal: () => stepGoal(1),
+      prevGoal: () => stepGoal(-1),
+      startFocus: () => handleOpenFocus(),
+      clearFilters: () => setFilters({}),
+      toggleTheme: () => handleToggleDarkMode(null),
+      toggleMute: () => handleToggleMute(),
+    },
+    {
+      /* The milestone view owns the keyboard while it is open: Esc steps up
+         a level, Space runs the zen timer, arrows move between tasks. */
+      enabled:
+        !isCommandPaletteOpen &&
+        !isFocusModalOpen &&
+        !isEditGoalModalOpen &&
+        !editingTask &&
+        !openPhase,
+    }
+  );
+
   if (!isHydrated || isLoading) {
     return <Booting />;
   }
@@ -1048,10 +1090,10 @@ export default function WorkspaceClient({ initialData }: {
       />
 
       {/* The column beside the sidebar. */}
-      <div className="app-column">
+      <div className="app-column" inert={Boolean(openPhase)}>
         <Dock
           onOpenPromptModal={openNewGoal}
-          onOpenStatsModal={() => setIsStatsModalOpen(true)}
+          onOpenSettings={() => router.push('/space/settings')}
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
           onToggleSidebar={handleToggleSidebar}
           isSidebarVisible={isSidebarOpen}
@@ -1059,31 +1101,36 @@ export default function WorkspaceClient({ initialData }: {
           onToggleMute={handleToggleMute}
           isDarkMode={isDarkMode}
           onToggleDarkMode={handleToggleDarkMode}
-          streakDays={userStats.streakDays}
         />
 
         {activeGoal ? (
           /* The canvas is the page. Title, progress and constraints float on
              top of it as islands, the way a drawing tool captions a sheet —
              nothing is stacked below, so the drawing owns the viewport. */
-          <div
-            className="space-canvas"
-            data-inspector={selectedPhase ? 'open' : 'closed'}
-          >
+          <div className="space-canvas">
             <RoadmapCanvas
+              focusBlur
+              suspended={Boolean(openPhase)}
+              renameRequest={renameRequest}
+              goal={activeGoal}
               graph={workflowGraph}
               selectedPhaseId={selectedPhaseId}
-              onSelectPhase={(id) => selectPhase(id)}
-              onMovePhase={handleMovePhase}
+              onSelectPhase={(id: string | null) => {
+                selectPhase(id);
+                // A milestone opens; a task or a step is only selected.
+                if (id && workflowGraph.phases.some((p) => p.milestone.id === id)) {
+                  openMilestone(id);
+                }
+              }}
               onConnectPhases={handleConnectPhases}
               onDisconnectPhases={handleDisconnectPhases}
-              onCreatePhase={handleCreatePhase}
-              onDeletePhase={(id) => selectPhase(id, { confirmingDelete: true })}
-              onRenamePhase={(id) => selectPhase(id, { renaming: true })}
-              onOpenPhase={handleOpenPhasePage}
+              onRenameNode={handleRenameNode}
+              onReorderNodes={handleReorderNodes}
+              onCreateNode={handleCreateNode}
+              onDeleteNode={handleDeleteNode}
+              onOpenPhase={openMilestone}
               inset={canvasInset}
               notice={canvasNotice}
-              onNotice={say}
               fullBleed
               caption={
                 <div className="rc-caption">
@@ -1107,44 +1154,8 @@ export default function WorkspaceClient({ initialData }: {
                   )}
                 </div>
               }
-              constraints={
-                <QuickFilterBar
-                  filters={filters}
-                  onChangeFilters={setFilters}
-                  route={workflowGraph.route}
-                />
-              }
             />
 
-            {selectedPhase && <PhaseInspector
-              phase={selectedPhase}
-              graph={workflowGraph}
-              onClose={() => selectPhase(null)}
-              onToggleTask={handleToggleTask}
-              onEditTask={(task) => {
-                setEditingTask(task);
-                setIsEditTaskModalOpen(true);
-              }}
-              onOpenPhase={handleOpenPhasePage}
-              onDeletePhase={handleDeletePhase}
-              onRenamePhase={handleRenamePhase}
-              renaming={Boolean(live?.renaming)}
-              onRenamingChange={(on) =>
-                setSelection((prev) => (prev ? { ...prev, renaming: on } : prev))
-              }
-              confirmingDelete={Boolean(live?.confirmingDelete)}
-              onConfirmingDeleteChange={(on) =>
-                setSelection((prev) =>
-                  prev ? { ...prev, confirmingDelete: on } : prev
-                )
-              }
-              detailTaskId={detailTaskId}
-              onDetailTaskChange={handleDetailTaskChange}
-              turns={turns}
-              detailBusy={detailBusy}
-              detailError={detailError}
-              onAskAgent={handleAskAgent}
-            />}
           </div>
         ) : (
           <main className="dock-inset flex-1 px-[var(--gutter)] pb-24 pt-12">
@@ -1179,6 +1190,33 @@ export default function WorkspaceClient({ initialData }: {
         )}
       </div>
 
+      {/* Outside the column, which goes inert behind it. Keyed on the
+          milestone so moving to the next one starts it afresh. */}
+      {openPhase && activeGoal && (
+        <MilestoneView
+          key={openPhase.milestone.id}
+          goal={activeGoal}
+          graph={workflowGraph}
+          phase={openPhase}
+          partId={openPartId}
+          leafId={openLeafId}
+          zen={openZen}
+          onNavigate={navigateMilestone}
+          paused={isEditTaskModalOpen || isFocusModalOpen || isCommandPaletteOpen}
+          onClose={closeMilestone}
+          onOpenMilestone={openMilestone}
+          onSetDone={handleSetDone}
+          onBankFocus={handleBankFocus}
+          onEditTask={(task) => {
+            setEditingTask(task);
+            setIsEditTaskModalOpen(true);
+          }}
+          onRenameMilestone={handleRenamePhase}
+          onDeleteMilestone={(id) => void handleDeletePhase(id)}
+          patchGoal={patchActiveGoal}
+        />
+      )}
+
       {/* Modals & Overlays */}
       {isEditGoalModalOpen && <EditGoalModal
         isOpen={isEditGoalModalOpen}
@@ -1201,7 +1239,7 @@ export default function WorkspaceClient({ initialData }: {
       />}
 
       <FocusPill
-        hidden={isFocusModalOpen}
+        hidden={isFocusModalOpen || Boolean(openPhase)}
         onOpen={async (taskId) => {
           const all = goals.flatMap((g) =>
             g.milestones.flatMap((m) => [
@@ -1236,13 +1274,6 @@ export default function WorkspaceClient({ initialData }: {
         onCompleteTask={handleCompleteTaskFromFocus}
       />}
 
-      {isStatsModalOpen && <StatsModal
-        isOpen={isStatsModalOpen}
-        onClose={() => setIsStatsModalOpen(false)}
-        stats={userStats}
-        goals={goals}
-      />}
-
       {isCommandPaletteOpen && <CommandPalette
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
@@ -1250,7 +1281,7 @@ export default function WorkspaceClient({ initialData }: {
         onSelectGoal={handleSelectGoal}
         onOpenPromptModal={openNewGoal}
         onOpenFocusModal={() => handleOpenFocus()}
-        onOpenStatsModal={() => setIsStatsModalOpen(true)}
+        onOpenSettings={() => router.push('/space/settings')}
         onToggleDarkMode={handleToggleDarkMode}
         isDarkMode={isDarkMode}
         onToggleMute={handleToggleMute}

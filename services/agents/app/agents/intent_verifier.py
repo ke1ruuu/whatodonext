@@ -3,12 +3,10 @@
 Two guardrails in sequence: a deterministic pre-check that costs nothing, and
 a model call for everything it cannot settle.
 
-The workshop teaches this split as steering handlers — deterministic rules in
-`steer_before_tool`, judgment calls in an `LLMSteeringHandler`. Steering hooks
-into tool calls, and this agent has none, so the same split is expressed
-directly: `_fast_guardrail` is the deterministic handler, the model call is the
-judgment one. If this agent gains tools, the guardrail moves into a real
-SteeringHandler unchanged in spirit.
+The split is worth keeping whatever the SDK underneath: gibberish, an empty
+string and a prompt injection can all be settled by a regex, and paying for a
+model call to reach the same answer is waste on the one path where the input is
+most likely to be junk.
 """
 
 from __future__ import annotations

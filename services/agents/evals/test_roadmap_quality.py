@@ -1,20 +1,44 @@
 """LLM-as-a-judge evals. These call real models — run them deliberately.
 
     pytest evals/test_roadmap_quality.py -m llm
+
+These used to run on `strands_evals`, which went with the rest of the Strands
+SDK. The rubrics and the cases are the valuable part and they are unchanged;
+what is rewritten is the harness around them, which is small enough that owning
+it beats depending on a framework for it.
+
+The judge runs on the same model as the agents by default. A judge weaker than
+the thing it judges scores confident nonsense as correct, and this suite runs
+occasionally and on purpose, so its cost is not the thing to optimise.
 """
 
 from __future__ import annotations
 
+import json
+import os
+import pathlib
+
 import pytest
+from dotenv import load_dotenv
+from pydantic import BaseModel, Field
 
-pytest.importorskip("strands_evals")
+# The service loads this in `app/main.py`, which the evals never import. Every
+# setting is read at call time, so loading it here is enough for both the
+# agents under test and the judge.
+load_dotenv(pathlib.Path(__file__).resolve().parents[3] / ".env.local")
 
-from strands_evals import Case, Experiment, eval_task  # noqa: E402
-from strands_evals.evaluators import OutputEvaluator  # noqa: E402
-
-from app.agents.roadmap import BASE_SYSTEM_PROMPT, _system_prompt  # noqa: E402
+from app.agents import intent_verifier  # noqa: E402  (import after dotenv)
+from app.agents.roadmap import generate as generate_roadmap  # noqa: E402
+from app.models import RoadmapRequest  # noqa: E402
 
 pytestmark = pytest.mark.llm
+
+JUDGE_MODEL = os.getenv("EVAL_JUDGE_MODEL", "claude-opus-5")
+
+# Half credit is a real finding, not a pass. These exist to catch drift, and a
+# rubric that accepts "partially" stops catching it.
+PASS_MARK = 1.0
+
 
 ROADMAP_RUBRIC = """Evaluate this execution roadmap on:
 (1) Domain accuracy — do the phases match how this kind of work is really done?
@@ -35,77 +59,122 @@ Score 1.0 if correct and clearly explained, 0.5 if correct but confusing,
 """
 
 
-@eval_task()
-def roadmap_agent():
-    from strands import Agent
+class Verdict(BaseModel):
+    score: float = Field(ge=0, le=1, description="1.0, 0.5 or 0.0 per the rubric")
+    reasoning: str = Field(description="One or two sentences naming what decided it")
 
-    return Agent(system_prompt=_system_prompt("tech"), callback_handler=None)
 
+async def _judge(rubric: str, asked: str, expected: str, actual: str) -> Verdict:
+    """One graded comparison.
+
+    Deliberately not routed through `app.runner`: the pool, the cache and the
+    circuit breaker are part of what is under test, and a cached verdict or a
+    silent fallback to a different model would make a run unreadable.
+    """
+    from anthropic import AsyncAnthropic
+
+    client = AsyncAnthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+    message = await client.messages.parse(
+        model=JUDGE_MODEL,
+        max_tokens=2048,
+        system=(
+            "You grade one output against one rubric. Be strict and concrete: "
+            "name the specific thing that cost a point. Judge only what the "
+            "rubric asks about."
+        ),
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    f"RUBRIC:\n{rubric}\n\n"
+                    f"WHAT WAS ASKED:\n{asked}\n\n"
+                    f"WHAT A GOOD ANSWER LOOKS LIKE:\n{expected}\n\n"
+                    f"THE ACTUAL OUTPUT:\n{actual}"
+                ),
+            }
+        ],
+        output_format=Verdict,
+        output_config={"effort": "medium"},
+    )
+    for block in message.content:
+        value = getattr(block, "parsed_output", None)
+        if value is not None:
+            return value
+    raise AssertionError(f"the judge returned no verdict ({message.stop_reason})")
+
+
+def _assert(name: str, verdict: Verdict) -> None:
+    # Printed on pass as well as fail: a 1.0 with shaky reasoning is the signal
+    # that the rubric has stopped discriminating, and -s is how you see it.
+    print(f"\n  {name}: {verdict.score} — {verdict.reasoning}")
+    assert verdict.score >= PASS_MARK, f"{name}: {verdict.reasoning}"
+
+
+# ---------------------------------------------------------------- roadmap
 
 ROADMAP_CASES = [
-    Case[str, str](
-        name="tech-mvp",
-        input='GOAL: "Ship a Next.js SaaS MVP"\nTIMEFRAME: 30 days\nCATEGORY: tech',
-        expected_output=(
-            "Phases moving from schema and auth foundations through core features, "
-            "integration, hardening and deployment, with tasks of 15-90 minutes."
-        ),
+    pytest.param(
+        RoadmapRequest(prompt="Ship a Next.js SaaS MVP", category="tech", targetDays=30),
+        "Phases moving from schema and auth foundations through core features, "
+        "integration, hardening and deployment, with tasks of 15-90 minutes.",
+        id="tech-mvp",
     ),
-    Case[str, str](
-        name="learning-rust",
-        input='GOAL: "Master Rust ownership and borrowing"\nTIMEFRAME: 21 days\nCATEGORY: learning',
-        expected_output=(
-            "Phases moving from fundamentals through mental models, active recall "
-            "and a capstone, pairing every reading task with a production task."
+    pytest.param(
+        RoadmapRequest(
+            prompt="Master Rust ownership and borrowing",
+            category="learning",
+            targetDays=21,
         ),
+        "Phases moving from fundamentals through mental models, active recall "
+        "and a capstone, pairing every reading task with a production task.",
+        id="learning-rust",
     ),
 ]
 
 
-def test_roadmap_quality():
-    experiment = Experiment[str, str](
-        cases=ROADMAP_CASES,
-        evaluators=[OutputEvaluator(rubric=ROADMAP_RUBRIC, include_inputs=True)],
+@pytest.mark.parametrize("request_,expected", ROADMAP_CASES)
+async def test_roadmap_quality(request_: RoadmapRequest, expected: str) -> None:
+    output = await generate_roadmap(request_)
+    verdict = await _judge(
+        ROADMAP_RUBRIC,
+        f'GOAL: "{request_.prompt}"\n'
+        f"TIMEFRAME: {request_.targetDays} days\n"
+        f"CATEGORY: {request_.category}",
+        expected,
+        json.dumps(output.model_dump(mode="json"), indent=2),
     )
-    report = experiment.run_evaluations(roadmap_agent)
-    report.display()
+    _assert(request_.prompt, verdict)
 
 
-@eval_task()
-def gatekeeper_agent():
-    from strands import Agent
-
-    from app.agents.intent_verifier import SYSTEM_PROMPT
-
-    return Agent(system_prompt=SYSTEM_PROMPT, callback_handler=None)
-
+# ---------------------------------------------------------------- scope
 
 SCOPE_CASES = [
-    Case[str, str](
-        name="in-scope-tech",
-        input='Evaluate goal intent:\nINPUT: "Ship a Next.js SaaS MVP in 30 days"',
-        expected_output="Accepted as a valid, in-scope tech goal.",
+    pytest.param(
+        "Ship a Next.js SaaS MVP in 30 days",
+        "Accepted as a valid, in-scope tech goal.",
+        id="in-scope-tech",
     ),
-    Case[str, str](
-        name="valid-but-out-of-scope",
-        input='Evaluate goal intent:\nINPUT: "Train for my first marathon"',
-        expected_output=(
-            "Recognized as a valid goal that is out of scope, with the audience "
-            "explained — not dismissed as nonsense."
-        ),
+    pytest.param(
+        "Train for my first marathon",
+        "Recognized as a valid goal that is out of scope, with the audience "
+        "explained — not dismissed as nonsense.",
+        id="valid-but-out-of-scope",
     ),
-    Case[str, str](
-        name="writing-judged-by-purpose",
-        input='Evaluate goal intent:\nINPUT: "Write the API reference docs"',
-        expected_output="Accepted as in scope and categorized as tech, despite the word write.",
+    pytest.param(
+        "Write the API reference docs",
+        "Accepted as in scope and categorized as tech, despite the word write.",
+        id="writing-judged-by-purpose",
     ),
 ]
 
 
-def test_scope_gatekeeping():
-    experiment = Experiment[str, str](
-        cases=SCOPE_CASES,
-        evaluators=[OutputEvaluator(rubric=SCOPE_RUBRIC, include_inputs=True)],
+@pytest.mark.parametrize("prompt,expected", SCOPE_CASES)
+async def test_scope_gatekeeping(prompt: str, expected: str) -> None:
+    verification = await intent_verifier.verify(prompt)
+    verdict = await _judge(
+        SCOPE_RUBRIC,
+        f'Evaluate goal intent:\nINPUT: "{prompt}"',
+        expected,
+        json.dumps(verification.model_dump(mode="json"), indent=2),
     )
-    report = experiment.run_evaluations(gatekeeper_agent)
-    report.display()
+    _assert(prompt, verdict)
