@@ -15,7 +15,7 @@ import {
 import { linearChain, wouldCycle } from '@/lib/phaseGraph';
 import { normalizeCategory } from '@/lib/categories';
 import { getDb } from '@/lib/db';
-import { auth } from '@clerk/nextjs/server';
+import { requireUserId } from '@/lib/session';
 
 interface GoalRow {
   id: string;
@@ -96,13 +96,17 @@ interface GoalSummaryRow extends GoalRow {
   completed_minutes: number | string;
 }
 
-async function getEffectiveUserId(): Promise<string> {
-  try {
-    const { userId } = await auth();
-    return userId || 'guest';
-  } catch {
-    return 'guest';
-  }
+/* No session, no data: there is no shared guest account to fall back to. See
+   `requireUserId`. Kept under this name because every read and write here
+   already calls it. */
+const getEffectiveUserId = requireUserId;
+
+/** Whether this goal is the signed-in person's. Writes check before touching anything. */
+async function ownsGoal(sql: NonNullable<ReturnType<typeof getDb>>, userId: string, goalId: string) {
+  const rows = (await sql`
+    SELECT 1 FROM goals WHERE id = ${goalId} AND user_id = ${userId} LIMIT 1
+  `) as unknown[];
+  return rows.length > 0;
 }
 
 export async function getGoalsAction(goalId?: string): Promise<Goal[]> {
@@ -625,8 +629,10 @@ export async function deleteGoalAction(goalId: string): Promise<boolean> {
 export async function addMilestoneAction(milestone: Milestone): Promise<boolean> {
   const sql = getDb();
   if (!sql) return false;
+  const userId = await getEffectiveUserId();
 
   try {
+    if (!(await ownsGoal(sql, userId, milestone.goalId))) return false;
     await sql`
       INSERT INTO milestones (id, goal_id, title, description, order_num, is_completed, target_date, canvas_x, canvas_y)
       VALUES (
@@ -703,14 +709,17 @@ export async function updateMilestoneAction(milestoneId: string, updates: Partia
   const sql = getDb();
   if (!sql) return false;
 
+  const userId = await getEffectiveUserId();
+
   try {
     await sql`
-      UPDATE milestones
+      UPDATE milestones AS m
       SET
-        title = COALESCE(${updates.title ?? null}, title),
-        description = COALESCE(${updates.description ?? null}, description),
-        is_completed = COALESCE(${updates.isCompleted ?? null}, is_completed)
-      WHERE id = ${milestoneId}
+        title = COALESCE(${updates.title ?? null}, m.title),
+        description = COALESCE(${updates.description ?? null}, m.description),
+        is_completed = COALESCE(${updates.isCompleted ?? null}, m.is_completed)
+      FROM goals g
+      WHERE m.id = ${milestoneId} AND g.id = m.goal_id AND g.user_id = ${userId}
     `;
     return true;
   } catch (error) {
@@ -723,8 +732,13 @@ export async function deleteMilestoneAction(milestoneId: string): Promise<boolea
   const sql = getDb();
   if (!sql) return false;
 
+  const userId = await getEffectiveUserId();
+
   try {
-    await sql`DELETE FROM milestones WHERE id = ${milestoneId}`;
+    await sql`
+      DELETE FROM milestones m USING goals g
+      WHERE m.id = ${milestoneId} AND g.id = m.goal_id AND g.user_id = ${userId}
+    `;
     return true;
   } catch (error) {
     console.error('Error deleting milestone from Neon DB:', error);
@@ -779,10 +793,13 @@ export async function updateMilestonePositionAction(
   if (!sql) return false;
 
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const userId = await getEffectiveUserId();
 
   try {
     await sql`
-      UPDATE milestones SET canvas_x = ${x}, canvas_y = ${y} WHERE id = ${milestoneId}
+      UPDATE milestones AS m SET canvas_x = ${x}, canvas_y = ${y}
+      FROM goals g
+      WHERE m.id = ${milestoneId} AND g.id = m.goal_id AND g.user_id = ${userId}
     `;
     return true;
   } catch (error) {
@@ -809,8 +826,15 @@ export async function addPhaseDependencyAction(
   const sql = getDb();
   if (!sql) return { ok: false, reason: 'No database connection.' };
   if (fromId === toId) return { ok: false, reason: 'A phase cannot wait on itself.' };
+  const userId = await getEffectiveUserId();
 
   try {
+    // Both ends must be milestones of a goal this person owns.
+    const ends = (await sql`
+      SELECT m.id FROM milestones m JOIN goals g ON g.id = m.goal_id
+      WHERE g.id = ${goalId} AND g.user_id = ${userId} AND m.id IN (${fromId}, ${toId})
+    `) as unknown[];
+    if (ends.length !== 2) return { ok: false, reason: 'Could not save that connection.' };
     await ensureDependencyRows(sql, goalId, fallback);
 
     const existing = (await sql`
@@ -858,8 +882,12 @@ export async function removePhaseDependencyAction(
 ): Promise<{ ok: boolean; reason?: string }> {
   const sql = getDb();
   if (!sql) return { ok: false, reason: 'No database connection.' };
+  const userId = await getEffectiveUserId();
 
   try {
+    if (!(await ownsGoal(sql, userId, goalId))) {
+      return { ok: false, reason: 'Could not remove that connection.' };
+    }
     await ensureDependencyRows(sql, goalId, fallback);
 
     const rows = (await sql`
@@ -902,8 +930,10 @@ export async function deletePhaseAction(
 ): Promise<boolean> {
   const sql = getDb();
   if (!sql) return false;
+  const userId = await getEffectiveUserId();
 
   try {
+    if (!(await ownsGoal(sql, userId, goalId))) return false;
     await ensureDependencyRows(sql, goalId, fallback);
 
     const rows = (await sql`
@@ -929,7 +959,7 @@ export async function deletePhaseAction(
     }
 
     // The edges touching this phase go with it, by cascade.
-    await sql`DELETE FROM milestones WHERE id = ${milestoneId}`;
+    await sql`DELETE FROM milestones WHERE id = ${milestoneId} AND goal_id = ${goalId}`;
     return true;
   } catch (error) {
     console.error('Error deleting phase from Neon DB:', error);
@@ -940,8 +970,16 @@ export async function deletePhaseAction(
 export async function addTaskAction(task: TaskItem): Promise<boolean> {
   const sql = getDb();
   if (!sql) return false;
+  const userId = await getEffectiveUserId();
 
   try {
+    // The milestone has to belong to the goal, and the goal to this person.
+    const home = (await sql`
+      SELECT 1 FROM milestones m JOIN goals g ON g.id = m.goal_id
+      WHERE m.id = ${task.milestoneId} AND g.id = ${task.goalId} AND g.user_id = ${userId}
+      LIMIT 1
+    `) as unknown[];
+    if (!home.length) return false;
     await sql`
       INSERT INTO tasks (id, milestone_id, goal_id, parent_task_id, title, description, estimated_minutes, energy_level, context, is_completed, completed_at, order_num, notes, prerequisites)
       VALUES (
@@ -1029,20 +1067,23 @@ export async function updateTaskAction(taskId: string, updates: Partial<TaskItem
   const sql = getDb();
   if (!sql) return false;
 
+  const userId = await getEffectiveUserId();
+
   try {
     await sql`
-      UPDATE tasks
+      UPDATE tasks AS t
       SET
-        title = COALESCE(${updates.title ?? null}, title),
-        description = COALESCE(${updates.description ?? null}, description),
-        estimated_minutes = COALESCE(${updates.estimatedMinutes ?? null}, estimated_minutes),
-        energy_level = COALESCE(${updates.energyLevel ?? null}, energy_level),
-        context = COALESCE(${updates.context ?? null}, context),
-        is_completed = COALESCE(${updates.isCompleted ?? null}, is_completed),
-        completed_at = COALESCE(${updates.completedAt ?? null}, completed_at),
-        notes = COALESCE(${updates.notes ?? null}, notes),
-        order_num = COALESCE(${updates.order ?? null}, order_num)
-      WHERE id = ${taskId}
+        title = COALESCE(${updates.title ?? null}, t.title),
+        description = COALESCE(${updates.description ?? null}, t.description),
+        estimated_minutes = COALESCE(${updates.estimatedMinutes ?? null}, t.estimated_minutes),
+        energy_level = COALESCE(${updates.energyLevel ?? null}, t.energy_level),
+        context = COALESCE(${updates.context ?? null}, t.context),
+        is_completed = COALESCE(${updates.isCompleted ?? null}, t.is_completed),
+        completed_at = COALESCE(${updates.completedAt ?? null}, t.completed_at),
+        notes = COALESCE(${updates.notes ?? null}, t.notes),
+        order_num = COALESCE(${updates.order ?? null}, t.order_num)
+      FROM goals g
+      WHERE t.id = ${taskId} AND g.id = t.goal_id AND g.user_id = ${userId}
     `;
     return true;
   } catch (error) {
@@ -1066,6 +1107,7 @@ export async function reorderTasksAction(
   const sql = getDb();
   if (!sql) return false;
   if (!ordered.length) return true;
+  const userId = await getEffectiveUserId();
 
   try {
     const ids = ordered.map((t) => t.id);
@@ -1077,6 +1119,7 @@ export async function reorderTasksAction(
         SELECT UNNEST(${ids}::text[]) AS id, UNNEST(${orders}::int[]) AS order_num
       ) AS v
       WHERE t.id = v.id
+        AND t.goal_id IN (SELECT id FROM goals WHERE user_id = ${userId})
     `;
     return true;
   } catch (error) {
@@ -1089,8 +1132,14 @@ export async function deleteTaskAction(taskId: string): Promise<boolean> {
   const sql = getDb();
   if (!sql) return false;
 
+  const userId = await getEffectiveUserId();
+
   try {
-    await sql`DELETE FROM tasks WHERE id = ${taskId} OR parent_task_id = ${taskId}`;
+    await sql`
+      DELETE FROM tasks t USING goals g
+      WHERE (t.id = ${taskId} OR t.parent_task_id = ${taskId})
+        AND g.id = t.goal_id AND g.user_id = ${userId}
+    `;
     return true;
   } catch (error) {
     console.error('Error deleting task from Neon DB:', error);
@@ -1102,13 +1151,16 @@ export async function toggleTaskAction(taskId: string, isCompleted: boolean, com
   const sql = getDb();
   if (!sql) return false;
 
+  const userId = await getEffectiveUserId();
+
   try {
     await sql`
-      UPDATE tasks
+      UPDATE tasks AS t
       SET
         is_completed = ${isCompleted},
         completed_at = ${isCompleted ? (completedAt || new Date().toISOString()) : null}
-      WHERE id = ${taskId}
+      FROM goals g
+      WHERE t.id = ${taskId} AND g.id = t.goal_id AND g.user_id = ${userId}
     `;
     return true;
   } catch (error) {

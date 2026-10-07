@@ -1,5 +1,6 @@
 'use server';
 
+import { requireUserId } from '@/lib/session';
 import { agents } from '@/lib/agentClient';
 import { GoalBrief, InterviewTurn, Turn } from '@/lib/goalInterview';
 
@@ -15,6 +16,7 @@ export async function advanceInterviewAction(
   brief: GoalBrief,
   transcript: Turn[]
 ): Promise<InterviewTurn> {
+  await requireUserId();
   return await agents.advanceInterview({
     answer,
     brief,
@@ -23,9 +25,11 @@ export async function advanceInterviewAction(
 }
 
 export async function verifyGoalPromptAction(prompt: string) {
+  await requireUserId();
   return await agents.verifyIntent(prompt);
 }
 
 export async function getDynamicOpeningTurnsAction(): Promise<string[]> {
+  await requireUserId();
   return await agents.interviewStarter();
 }

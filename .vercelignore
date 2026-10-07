@@ -1,0 +1,10 @@
+# Local tooling and design-review artefacts; not part of either service.
+.impeccable
+.claude
+.next
+# The agent service ships its source, not its local environment or evals.
+services/agents/.venv
+services/agents/__pycache__
+services/agents/**/__pycache__
+services/agents/.pytest_cache
+services/agents/evals

@@ -1,5 +1,6 @@
 'use server';
 
+import { requireUserId } from '@/lib/session';
 import { agents, AgentServiceError, type AgentResearch } from '@/lib/agentClient';
 import { Goal, GoalCategory, TaskItem, TaskResource, FilterOptions } from '@/types';
 import { addTaskResourcesAction } from '@/app/actions/goals';
@@ -17,6 +18,7 @@ export async function generateAIRoadmapAction(
   category?: GoalCategory,
   targetDays?: number
 ): Promise<Goal> {
+  await requireUserId();
   const goal = await agents.buildGoal({ prompt, category, targetDays });
 
   return goal;
@@ -31,6 +33,7 @@ export async function breakDownTaskWithAIAction(
   /** Titles already produced, so a follow-up refines rather than restarting. */
   previousSubtasks?: string[]
 ): Promise<TaskItem[]> {
+  await requireUserId();
   return await agents.breakDownTask({
     taskTitle: task.title,
     taskDescription: task.description,
@@ -73,6 +76,7 @@ export async function researchTaskAction(
   milestoneTitle: string,
   instruction?: string
 ): Promise<ResearchResult> {
+  await requireUserId();
   let found: AgentResearch;
   try {
     found = await agents.researchTask({
@@ -119,5 +123,6 @@ export async function analyzeNextActionAction(
   goal: Goal,
   filters?: FilterOptions
 ) {
+  await requireUserId();
   return await agents.nextAction(goal, filters);
 }

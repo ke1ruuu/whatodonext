@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { auth } from '@clerk/nextjs/server';
 import { openRoadmapStream } from '@/lib/agentClient';
 import { GoalCategory } from '@/types';
 import type { GoalBrief, OutlinePhase } from '@/lib/goalInterview';
@@ -18,6 +19,11 @@ export const dynamic = 'force-dynamic';
  * while structured output is still being generated.
  */
 export async function POST(req: NextRequest) {
+  // Every stream is a model run on this deployment's key: signed-in only.
+  const { userId } = await auth();
+  if (!userId) {
+    return new Response(JSON.stringify({ error: 'Sign in to build a roadmap.' }), { status: 401 });
+  }
   const encoder = new TextEncoder();
 
   try {
