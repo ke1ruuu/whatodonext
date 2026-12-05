@@ -1,0 +1,15 @@
+{
+  "name": "@whatodonext/db",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Postgres schema and migrations for What To Do Next.",
+  "scripts": {
+    "migrate": "node migrate.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.1.0",
+    "@next/env": "16.3.2"
+  }
+}

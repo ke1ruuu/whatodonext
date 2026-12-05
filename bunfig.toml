@@ -1,0 +1,5 @@
+[install]
+# Hoisted, not isolated: Next.js dev server chunks resolve Next's own
+# dependencies (e.g. @swc/helpers) from the app directory, which an isolated
+# install hides.
+linker = "hoisted"

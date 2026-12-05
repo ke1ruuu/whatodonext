@@ -3,11 +3,11 @@
 > **Superseded in part.** This records the move from the in-process TypeScript
 > agents to the Python service. The service has since dropped the Strands SDK
 > and every AWS provider path and calls the Anthropic API directly — see
-> `services/agents/README.md` for the current architecture. The file-by-file
+> `apps/agents/README.md` for the current architecture. The file-by-file
 > map below is still the record of where each TypeScript symbol went.
 
 The `agents/` directory is gone. The agents now run as a stateless Python
-service in `services/agents`, and Next.js calls it over HTTP.
+service in `apps/agents`, and Next.js calls it over HTTP.
 
 This document is the map: where every symbol went and what changed on purpose.
 
@@ -171,7 +171,7 @@ as resolved rather than left as instructions to a reader, since they named files
   `output_config.effort` replaces it, while Haiku 4.5 sits on the other side of
   that boundary. The logic moved from `providers.py` to `settings.py`
   (`accepts_sampling` / `accepts_effort` / `accepts_thinking`).
-- *Deploying via AgentCore.* Dropped. `services/agents` is an ordinary FastAPI
+- *Deploying via AgentCore.* Dropped. `apps/agents` is an ordinary FastAPI
   app; deploy it anywhere that runs a container.
 - *Unused JS dependencies.* `@aws-sdk/client-bedrock-agentcore` and
   `@aws-sdk/client-s3` are removed. `@llm-guardrails/core` and

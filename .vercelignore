@@ -2,9 +2,13 @@
 .impeccable
 .claude
 .next
+**/.next
+**/node_modules
+.turbo
+**/.turbo
 # The agent service ships its source, not its local environment or evals.
-services/agents/.venv
-services/agents/__pycache__
-services/agents/**/__pycache__
-services/agents/.pytest_cache
-services/agents/evals
+apps/agents/.venv
+apps/agents/__pycache__
+apps/agents/**/__pycache__
+apps/agents/.pytest_cache
+apps/agents/evals
