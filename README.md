@@ -67,7 +67,7 @@ What To Do Next operates through a coordinated interaction loop powered by an ag
 
 ### 2. Under the Hood: The Agent Service
 
-The agents run as a Python service (`services/agents`) that calls the
+The agents run as a Python service (`apps/agents`) that calls the
 **Anthropic API** directly. Next.js calls it over HTTP; the service is stateless
 and never touches the database.
 
@@ -76,7 +76,7 @@ and never touches the database.
             │  HTTP, X-Agents-Token
             ▼
   ┌─────────────────────────────────────────────┐
-  │  services/agents  — FastAPI + Anthropic SDK  │
+  │  apps/agents  — FastAPI + Anthropic SDK      │
   │                                              │
   │  Guardrails      deterministic scope + spam  │
   │                  checks before any model call│
@@ -109,7 +109,7 @@ every later request.
   can from the answer, redraws the roadmap outline, and asks only for what it
   still cannot infer.
 * **Roadmap Architect** — milestone phases and tasks, with domain guidance
-  loaded per category from `services/agents/app/skills/`. Streams over SSE.
+  loaded per category from `apps/agents/app/skills/`. Streams over SSE.
 * **Task Breakdown** — three micro-steps for a task that feels too heavy to start.
 * **Research** — the one agent that leaves the model's own knowledge. It runs
   Anthropic's **server-side web search and web fetch** and comes back with the
@@ -119,12 +119,31 @@ every later request.
   page saves them against the action in `task_resources`. Slow by nature — a
   minute or two — and the UI says so before it starts.
 * **Next Action Arbiter** — available, but the shipped UI uses the deterministic
-  engine in `lib/nextActionEngine.ts`, which explains its arithmetic.
+  engine in `apps/web/lib/workflowGraph.ts`, which explains its arithmetic.
 * **Resilience** — two-tier result cache (process memory, then Upstash Redis),
   a model circuit breaker that survives cold starts, timeouts that actually
   cancel, and fast failure on credential errors rather than a pointless cascade.
 
-Prompt regression tests live in `services/agents/evals/`.
+Prompt regression tests live in `apps/agents/evals/`.
+
+---
+
+## 🗂️ Repository Layout
+
+```
+apps/
+  web/          @whatodonext/web — Next.js 16 app (UI, server actions, API routes)
+  agents/       FastAPI + Anthropic SDK agent service (Python, not a JS workspace)
+packages/
+  db/           @whatodonext/db — Postgres schema and migrations (`bun run db:migrate`)
+  connector/    @whatodonext/connector — local/SSH connector CLI (`bun run connector`)
+docs/           Design specs and setup guides
+turbo.json      Task pipeline: build, dev, lint, typecheck, test
+vercel.json     Two Vercel Services: frontend (apps/web) + agents (apps/agents)
+```
+
+New shared code goes in `packages/<name>` as `@whatodonext/<name>`; a new
+deployable goes in `apps/<name>`.
 
 ---
 
@@ -137,6 +156,7 @@ Prompt regression tests live in `services/agents/evals/`.
 * **Database**: Neon Serverless PostgreSQL (`@neondatabase/serverless`)
 * **Authentication**: Clerk (`@clerk/nextjs`)
 * **Validation**: Zod v4
+* **Monorepo**: Bun workspaces + Turborepo
 
 ---
 
@@ -145,7 +165,7 @@ Prompt regression tests live in `services/agents/evals/`.
 ### Prerequisites
 
 * [Node.js](https://nodejs.org/) (v20+ recommended) or [Bun](https://bun.sh/)
-* Python 3.12+ (for the agent service in `services/agents`)
+* Python 3.12+ (for the agent service in `apps/agents`)
 * Neon PostgreSQL database
 * Clerk account for authentication
 * (Optional for live AI features) an Anthropic API key
@@ -153,19 +173,23 @@ Prompt regression tests live in `services/agents/evals/`.
 
 ### 1. Clone & Install Dependencies
 
+The repository is a Bun-workspaces monorepo orchestrated by Turborepo. Install
+once, from the repository root:
+
 ```bash
 git clone https://github.com/your-username/whatodonext.git
 cd whatodonext
 bun install
-# or npm install
+bun run agents:setup   # Python venv for apps/agents
 ```
 
 ### 2. Configure Environment Variables
 
-Create a `.env.local` file from the provided `.env.example`:
+The web app owns the environment file, and the agent service reads the same one
+in local development. Create it from the example:
 
 ```bash
-cp .env.example .env.local
+cp apps/web/.env.example apps/web/.env.local
 ```
 
 Fill in your configuration keys:
@@ -206,11 +230,22 @@ Settings now includes **Connections** and **Machines & SSH**. Follow
 and pair the repository-owned connector. This release verifies account and
 project access; AI file edits and command execution are a separate stage.
 
-### 4. Run Development Server
+### 4. Run Development Servers
 
 ```bash
-bun run dev
-# or npm run dev
+bun run dev      # Next.js on http://localhost:3000
+bun run agents   # agent service on http://127.0.0.1:8787 (second terminal)
+```
+
+### Everyday commands (from the root)
+
+```bash
+bun run build       # turbo: production build of every app
+bun run typecheck   # turbo: tsc across workspaces
+bun run lint        # turbo: eslint across workspaces
+bun run test        # turbo: web + connector tests
+bun run agents:test # Python evals for apps/agents
+bun run --filter @whatodonext/web <script>   # run one workspace's script
 ```
 
 Open [http://localhost:3000](http://localhost:3000) in your browser to get started.

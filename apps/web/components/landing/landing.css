@@ -1,0 +1,915 @@
+/* ==========================================================================
+   ONE EVENING — the landing page
+
+   The page is one evening of work and the scroll is its clock. It is night in
+   both system appearances: the concept is 7 PM at a desk, and the only white
+   the page owns is the moment the work ships. Tokens are scoped here rather
+   than toggled on <html>, so leaving for /sign-up hands the app back whatever
+   appearance the machine asked for.
+   ========================================================================== */
+
+.lp-night {
+  --bg: #000000;
+  --bg-sunken: #0d0d0f;
+  --bg-elevated: #1a1a1c;
+  --fg: #f5f5f7;
+  --fg-secondary: #a1a1a6;
+  --fg-tertiary: #8e8e93;
+  --separator: rgba(255, 255, 255, 0.11);
+  --separator-strong: rgba(255, 255, 255, 0.2);
+  --fill: rgba(255, 255, 255, 0.06);
+  --fill-hover: rgba(255, 255, 255, 0.1);
+  --fill-active: rgba(255, 255, 255, 0.15);
+  --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.4), 0 3px 10px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.5), 0 18px 40px -10px rgba(0, 0, 0, 0.7);
+  --shadow-3: 0 4px 12px rgba(0, 0, 0, 0.6), 0 40px 80px -20px rgba(0, 0, 0, 0.85);
+  --ring: rgba(255, 255, 255, 0.26);
+  color-scheme: dark;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.lp-day {
+  --bg: #ffffff;
+  --bg-sunken: #f5f5f7;
+  --bg-elevated: #ffffff;
+  --fg: #1d1d1f;
+  --fg-secondary: #6e6e73;
+  --fg-tertiary: #6e6e73;
+  --separator: rgba(0, 0, 0, 0.09);
+  --separator-strong: rgba(0, 0, 0, 0.16);
+  --fill: rgba(0, 0, 0, 0.045);
+  --fill-hover: rgba(0, 0, 0, 0.075);
+  --fill-active: rgba(0, 0, 0, 0.11);
+  --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.03), 0 3px 10px rgba(0, 0, 0, 0.045);
+  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.05), 0 18px 40px -10px rgba(0, 0, 0, 0.16);
+  --shadow-3: 0 4px 12px rgba(0, 0, 0, 0.07), 0 40px 80px -20px rgba(0, 0, 0, 0.28);
+  --ring: rgba(0, 0, 0, 0.14);
+  color-scheme: light;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+/* The overscroll bounce and the scrollbar track belong to the night too. */
+html:has(.lp-root),
+html:has(.lp-root) body {
+  background: #000;
+  color-scheme: dark;
+}
+
+.lp-root {
+  /* Horizontal parallax must never become a horizontal scrollbar. `clip`
+     rather than `hidden`, because hidden would make this a scroll container
+     and every sticky scene inside it would stop pinning. */
+  overflow-x: clip;
+  min-height: 100svh;
+}
+
+/* Sections inside the page share the root's night, so the atmosphere behind
+   the story shows through them instead of each painting its own black. */
+.lp-root .lp-night {
+  background: transparent;
+}
+.lp-root > main {
+  position: relative;
+  z-index: 1;
+}
+
+/* Grain: one noise tile, over everything, nudged a few times a second so it
+   reads as film rather than as a pattern printed on the glass. */
+.lp-grain {
+  position: fixed;
+  inset: -50%;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0.1;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  background-size: 220px 220px;
+  animation: lp-grain 0.9s steps(6) infinite;
+  will-change: transform;
+}
+@keyframes lp-grain {
+  0% { transform: translate(0, 0); }
+  17% { transform: translate(-3%, 2%); }
+  33% { transform: translate(2%, -4%); }
+  50% { transform: translate(-4%, -1%); }
+  67% { transform: translate(3%, 3%); }
+  83% { transform: translate(-1%, 4%); }
+  100% { transform: translate(0, 0); }
+}
+
+.lp-root ::selection {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+.lp-day ::selection {
+  background: rgba(0, 0, 0, 0.12);
+  color: #000;
+}
+
+.lp-wrap {
+  width: 100%;
+  max-width: 82rem;
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+/* --- Type ---------------------------------------------------------------- */
+
+/* The evening's clock. Thin, enormous, tabular — the one graphic the page
+   owns, and it is a number that is true. */
+.lp-clock {
+  font-family: var(--font-display);
+  font-weight: 200;
+  font-size: clamp(5rem, 14.5vw, 10rem);
+  line-height: 0.86;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+.lp-clock-period {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(1rem, 1.9vw, 1.5rem);
+  letter-spacing: 0.02em;
+  color: var(--fg-secondary);
+  margin-left: 0.35em;
+  vertical-align: 0.15em;
+}
+
+.lp-hook {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(2.375rem, 5vw, 4.5rem);
+  line-height: 1;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+
+.lp-h2 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(2rem, 3.8vw, 3.5rem);
+  line-height: 1.02;
+  letter-spacing: -0.038em;
+  text-wrap: balance;
+}
+
+/* A scene's time, set inside its heading rather than above it. */
+.lp-time {
+  display: block;
+  font-weight: 200;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  color: var(--fg-secondary);
+  margin-bottom: 0.08em;
+}
+/* Focus: the clock at size, racing beside the timer. */
+.lp-time-race {
+  font-size: 1.9em;
+  line-height: 0.95;
+  color: var(--fg);
+  margin-bottom: 0.15em;
+}
+
+.lp-lede {
+  font-size: clamp(1rem, 1.25vw, 1.1875rem);
+  line-height: 1.6;
+  letter-spacing: -0.014em;
+  color: var(--fg-secondary);
+  max-width: 34rem;
+  text-wrap: pretty;
+}
+
+.lp-small {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+}
+
+.lp-figure {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* --- Nav ----------------------------------------------------------------- */
+
+.lp-nav {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  padding: 0.75rem var(--gutter) 0;
+  pointer-events: none;
+}
+.lp-nav-bar {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 82rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3rem;
+  padding: 0.375rem 0.375rem 0.375rem 1rem;
+  border-radius: var(--r-pill);
+  border: 1px solid transparent;
+  transition: background-color var(--t-slow) var(--ease),
+    border-color var(--t-slow) var(--ease), max-width var(--t-slow) var(--ease),
+    box-shadow var(--t-slow) var(--ease);
+}
+/* Near-opaque, so its secondary text keeps its contrast over the white
+   flood as well as over the night; the blur only softens the edge. */
+.lp-nav-bar[data-floating="true"] {
+  max-width: 60rem;
+  background: rgba(16, 16, 18, 0.96);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 30px -10px rgba(0, 0, 0, 0.6);
+  -webkit-backdrop-filter: saturate(160%) blur(18px);
+  backdrop-filter: saturate(160%) blur(18px);
+}
+.lp-nav-clock {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+}
+
+/* --- Hero ---------------------------------------------------------------- */
+
+.lp-hero {
+  position: relative;
+  height: 190svh;
+}
+.lp-hero-stage {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  display: flex;
+  align-items: center;
+  padding-top: 6.5rem;
+  padding-bottom: 4rem;
+  overflow: clip;
+}
+.lp-hero[data-still] {
+  height: auto;
+}
+.lp-hero[data-still] .lp-hero-stage {
+  position: relative;
+  height: auto;
+  min-height: 100svh;
+}
+
+/* --- The desk -------------------------------------------------------------
+   Forty cards in an even grid on a plane seen in soft perspective, under a
+   faint pool of light. The scroll lifts the distractions off it, files the
+   plan into three columns and turns the desk to face the reader. */
+.lp-pile {
+  position: absolute;
+  inset: 0;
+  /* Its own stacking context, so the desk never climbs over the copy. */
+  z-index: 0;
+  perspective: 1700px;
+  perspective-origin: 70% 40%;
+  pointer-events: none;
+  user-select: none;
+}
+@media (min-width: 1024px) {
+  /* The desk's near corner swings toward the copy; let it fade before it
+     reaches the headline. The finished plan starts right of this edge. */
+  .lp-pile {
+    -webkit-mask-image: linear-gradient(to right, transparent 47%, #000 54%);
+    mask-image: linear-gradient(to right, transparent 47%, #000 54%);
+  }
+}
+.lp-desk {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-style: preserve-3d;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+/* The desk's canvas. The wrapper fades it out toward its edges and draws it
+   in from the centre; the sheet inside pans one major cell at a time. */
+.lp-desk-grid {
+  position: absolute;
+  inset: -55%;
+  overflow: hidden;
+  -webkit-mask-image: radial-gradient(closest-side, #000 25%, transparent 100%);
+  mask-image: radial-gradient(closest-side, #000 25%, transparent 100%);
+  animation: lp-grid-in 2s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both;
+}
+.lp-desk-sheet {
+  position: absolute;
+  inset: -80px;
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.24) 1.1px, transparent 0),
+    linear-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+  background-size: 20px 20px, 80px 80px, 80px 80px;
+  animation: lp-grid-pan 26s linear infinite;
+}
+/* The pass of light: the same sheet, brighter, seen through a moving band. */
+.lp-desk-scan {
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.85) 1.2px, transparent 0),
+    linear-gradient(rgba(255, 255, 255, 0.3) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.3) 1px, transparent 1px);
+  -webkit-mask-image: linear-gradient(115deg, transparent 40%, #000 50%, transparent 60%);
+  mask-image: linear-gradient(115deg, transparent 40%, #000 50%, transparent 60%);
+  -webkit-mask-size: 300% 100%;
+  mask-size: 300% 100%;
+  animation: lp-grid-pan 26s linear infinite, lp-scan 7.5s cubic-bezier(0.45, 0, 0.55, 1) 1.6s infinite;
+}
+@keyframes lp-grid-in {
+  from { clip-path: circle(0% at 50% 50%); opacity: 0; }
+  to { clip-path: circle(75% at 50% 50%); opacity: 1; }
+}
+@keyframes lp-grid-pan {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(80px, 80px, 0); }
+}
+@keyframes lp-scan {
+  0% { -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+  70%, 100% { -webkit-mask-position: 0% 0; mask-position: 0% 0; }
+}
+
+/* The plan's edges, in the canvas's own language: 1.5px, round caps, dashed
+   where a gate is locked. */
+.lp-desk-edges {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  transform: translateZ(4px);
+}
+.lp-edge {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.42);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.lp-edge[data-locked] {
+  stroke: rgba(255, 255, 255, 0.24);
+  stroke-dasharray: 5 5;
+}
+.lp-node {
+  fill: var(--fg);
+}
+.lp-node[data-locked] {
+  fill: #000;
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-width: 1.5;
+}
+.lp-gate {
+  fill: var(--fg);
+  stroke: #000;
+  stroke-width: 3;
+}
+.lp-gate[data-locked] {
+  fill: #000;
+  stroke: rgba(255, 255, 255, 0.5);
+  stroke-width: 1.5;
+}
+
+/* --- The page's canvas ----------------------------------------------------
+   The same sheet under the whole page, fixed and moving at a third of the
+   scroll, with the pointer's light bringing it up where it passes. */
+.lp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(ellipse 120% 90% at 50% 45%, #000 40%, rgba(0, 0, 0, 0.45) 100%);
+  mask-image: radial-gradient(ellipse 120% 90% at 50% 45%, #000 40%, rgba(0, 0, 0, 0.45) 100%);
+}
+.lp-sheet {
+  position: absolute;
+  inset: 0 0 -80px 0;
+  /* Dots only, as the app's canvas draws them: the ruled grid belongs to the
+     hero's desk, where it is the surface the plan is laid out on. */
+  background-image: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.11) 1px, transparent 0);
+  background-size: 20px 20px;
+  will-change: transform;
+}
+.lp-sheet-lit {
+  background-image: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.55) 1.2px, transparent 0);
+}
+
+.lp-desk-light {
+  position: absolute;
+  inset: -18%;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.07), transparent);
+}
+.lp-desk-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0.6rem 0.8rem;
+  border-radius: 10px;
+  background: #141416;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 16px 26px -14px rgba(0, 0, 0, 0.95);
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+.lp-desk-card[data-plan] {
+  background: #1b1b1e;
+  border-color: rgba(255, 255, 255, 0.15);
+}
+.lp-desk-title {
+  position: relative;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  letter-spacing: -0.01em;
+  color: var(--fg-tertiary);
+}
+.lp-desk-card[data-plan] .lp-desk-title {
+  color: var(--fg);
+  font-weight: 500;
+}
+.lp-desk-meta {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+}
+.lp-desk-head {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--separator-strong);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* The goal line under the switch: the app's composer, quoted. */
+.lp-goal {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.25rem;
+  max-width: 36rem;
+  padding: 0.5rem 0.5rem 0.5rem 1.125rem;
+  border-radius: var(--r-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  box-shadow: var(--shadow-2);
+}
+.lp-goal-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9375rem;
+  letter-spacing: -0.012em;
+}
+.lp-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 1px;
+  vertical-align: -0.15em;
+  background: currentColor;
+  animation: lp-blink 1.05s steps(1) infinite;
+}
+@keyframes lp-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.lp-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 999px;
+  background: var(--fg);
+  color: var(--bg);
+}
+
+/* The audience switch: the segmented control, a size up. */
+.lp-switch {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  border: 1px solid var(--separator);
+}
+.lp-switch > button {
+  position: relative;
+  border: 0;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 0.875rem;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  padding: 0.5rem 0.95rem;
+  border-radius: var(--r-pill);
+  white-space: nowrap;
+  transition: color var(--t-fast) var(--ease);
+}
+.lp-switch > button:hover {
+  color: var(--fg);
+}
+.lp-switch > button[aria-pressed="true"] {
+  color: var(--bg);
+}
+.lp-switch-thumb {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--r-pill);
+  background: var(--fg);
+}
+.lp-switch {
+  /* One stacking context for the whole control: every label sits over the
+     thumb, including the one it is sliding across. */
+  isolation: isolate;
+}
+.lp-switch > button > span:not(.lp-switch-thumb) {
+  position: relative;
+  z-index: 1;
+}
+
+/* --- Pinned scenes ------------------------------------------------------- */
+
+.lp-scene {
+  position: relative;
+}
+.lp-stage {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  display: flex;
+  align-items: center;
+  overflow: clip;
+}
+@media (max-width: 1023px) {
+  /* Clear the bar, so a stage taller than its centre never slides under it. */
+  .lp-stage {
+    padding-top: 4.25rem;
+  }
+}
+.lp-stage-inner {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 45%;
+}
+.lp-scene[data-still="true"] .lp-stage {
+  position: relative;
+  height: auto;
+  min-height: 0;
+  padding-block: 7rem;
+}
+
+/* A window of the app, quoted at size. Raised on the night ground. */
+.lp-window {
+  position: relative;
+  border-radius: var(--r-xl);
+  background: var(--bg-elevated);
+  border: 1px solid var(--separator);
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
+}
+.lp-window-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1.125rem;
+  border-bottom: 1px solid var(--separator);
+}
+.lp-bubble {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 0.625rem 0.95rem;
+  border-radius: 1.125rem 1.125rem 0.375rem 1.125rem;
+  background: var(--fill-hover);
+  font-size: 0.9375rem;
+  letter-spacing: -0.012em;
+}
+
+.lp-ms-col {
+  min-width: 0;
+}
+.lp-ms-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.5rem;
+  margin-bottom: 0.375rem;
+  border-bottom: 1px solid var(--separator-strong);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.lp-ms-task {
+  padding: 0.4375rem 0;
+  border-bottom: 1px solid var(--separator);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+/* Funnel rows */
+.lp-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--separator);
+}
+.lp-row-title {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  letter-spacing: -0.01em;
+}
+.lp-strike {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 52%;
+  height: 1.5px;
+  background: currentColor;
+  transform-origin: left center;
+}
+.lp-row-side {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.625rem;
+  min-width: 11rem;
+  font-size: 0.75rem;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+}
+.lp-bar {
+  width: 5rem;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--fill-active);
+  overflow: hidden;
+}
+.lp-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--fg);
+  transform-origin: left center;
+}
+
+/* Ten struck rows do not fit a phone: there, one summary row stands in for
+   them, and on wider screens the summary steps aside. Set here rather than
+   with utilities, which sit in a lower cascade layer than .lp-row. */
+@media (max-width: 639px) {
+  .lp-row[data-locked] {
+    display: none;
+  }
+  .lp-row-side {
+    min-width: 0;
+  }
+  .lp-bar {
+    display: none;
+  }
+  /* Struck rows give their reason a line of its own, so the title keeps the
+     full width; open rows wrap to two lines beside their score. */
+  .lp-row[data-out] {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0.125rem;
+  }
+  .lp-row[data-out] .lp-row-side {
+    justify-content: flex-start;
+  }
+  .lp-row:not([data-out]) .lp-row-title {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+}
+@media (min-width: 640px) {
+  .lp-row[data-summary] {
+    display: none;
+  }
+}
+
+.lp-pick {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.lp-term {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--separator);
+  font-size: 0.875rem;
+}
+
+/* The deck beside the funnel's count: one card per action, flicked off as
+   the count drops, the last one lit. */
+.lp-deck {
+  position: relative;
+  width: 12.5rem;
+  height: 4.25rem;
+  margin-bottom: 0.6rem;
+}
+.lp-deck-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  background: #1c1c1f;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.9);
+  transform-origin: 30% 100%;
+}
+.lp-deck-card[data-lit] {
+  background: #f5f5f7;
+  color: #1d1d1f;
+  border-color: transparent;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4), 0 18px 50px -12px rgba(255, 255, 255, 0.28);
+}
+.lp-deck-title {
+  font-size: 0.75rem;
+  font-weight: 550;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lp-deck-meta {
+  font-size: 0.625rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+}
+@media (max-width: 639px) {
+  .lp-deck {
+    width: 10.5rem;
+    height: 3.75rem;
+  }
+}
+
+/* Tomorrow's first action, the one lit card on the desk at the close. */
+.lp-tomorrow-wrap {
+  perspective: 900px;
+  display: flex;
+  justify-content: center;
+}
+.lp-tomorrow {
+  width: min(100%, 23rem);
+  padding: 1.5rem 1.6rem 1.6rem;
+  border-radius: 20px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 30px 90px -20px rgba(255, 255, 255, 0.22),
+    0 40px 80px -30px rgba(0, 0, 0, 0.9);
+  transform-style: preserve-3d;
+}
+.lp-tomorrow-chip {
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+.lp-tomorrow-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* Focus */
+.lp-timer {
+  font-family: var(--font-display);
+  font-weight: 200;
+  font-size: clamp(4.5rem, 11vw, 8.5rem);
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+.lp-line {
+  height: 2px;
+  background: var(--separator-strong);
+  overflow: hidden;
+  border-radius: 999px;
+}
+.lp-line > span {
+  display: block;
+  height: 100%;
+  background: var(--fg);
+  transform-origin: left center;
+}
+
+/* The flood: a lit window that becomes the whole page. */
+.lp-flood {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  will-change: clip-path;
+}
+.lp-shipped[data-still="true"] .lp-stage {
+  padding-block: 0;
+}
+.lp-shipped[data-still="true"] .lp-flood {
+  position: relative;
+  inset: auto;
+  padding-block: 7rem;
+}
+
+/* Who */
+.lp-who-col {
+  padding-top: 1.5rem;
+  border-top: 2px solid var(--fg);
+}
+
+/* Marquee */
+.lp-marquee {
+  display: flex;
+  white-space: nowrap;
+  will-change: transform;
+}
+.lp-marquee-item {
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(1.5rem, 3vw, 3rem);
+  padding-right: clamp(1.5rem, 3vw, 3rem);
+  font-family: var(--font-display);
+  font-weight: 650;
+  font-size: clamp(1.75rem, 4vw, 3.25rem);
+  letter-spacing: -0.035em;
+}
+.lp-marquee-item[data-quiet="true"] {
+  color: var(--fg-secondary);
+  font-weight: 500;
+}
+.lp-marquee-sep {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.35;
+}
+
+.lp-close {
+  position: relative;
+  border-top: 1px solid var(--separator);
+}
+
+.lp-root a:not(.btn):focus-visible,
+.lp-root button:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-grain,
+  .lp-desk-sheet,
+  .lp-desk-grid {
+    animation: none;
+  }
+  .lp-desk-scan {
+    display: none;
+  }
+  .lp-caret {
+    animation: none;
+  }
+  .lp-marquee {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+}

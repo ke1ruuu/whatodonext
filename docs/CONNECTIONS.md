@@ -8,7 +8,7 @@ arbitrary commands, and browser automation are not part of this release.
 ## Deployment setup
 
 Run `npm run db:migrate` before serving this version. It explicitly applies
-`migrations/002_connections.sql`, in addition to the existing schema.
+`packages/db/migrations/002_connections.sql`, in addition to the existing schema.
 
 The local connector needs the database and Clerk authentication. GitHub also
 needs these server-side environment variables:
@@ -144,11 +144,11 @@ inside one of the granted remote roots.
 ## Verification
 
 ```sh
-npm test                         # native Node tests, no provider credentials
-npm run test:connections:db       # isolated fixtures in the configured database
-npx tsc --noEmit
-npx eslint app/space/settings app/actions/connections.ts app/api/connections app/api/connectors components/settings lib/connections scripts/connector
-npm run build
+bun run test                     # native Node tests (web + connector), no provider credentials
+bun run --filter @whatodonext/web test:connections:db   # isolated fixtures in the configured database
+bun run typecheck
+(cd apps/web && npx eslint app/space/settings app/actions/connections.ts app/api/connections app/api/connectors components/settings lib/connections)
+bun run build
 ```
 
 The database tests use generated account identifiers and clean up only their

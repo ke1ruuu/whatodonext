@@ -220,25 +220,166 @@ than left at browser defaults:
 7. **Monospace is for figures**, not for atmosphere.
 8. **No hardcoded type or spacing.** `clamp()` and the token scale.
 9. **Theme both directions.** No colour may be defined only inside a dark block.
+   The landing's `.lp-night` / `.lp-day` scopes are a matched pair, not an
+   exception.
 
 ## Layout Tokens
 
 ```
 --gutter   clamp(1.5rem, 4vw, 4.5rem)   page gutter
 --measure  68ch                          reading measure
---rail     268px                         goal sidebar
---dock-w   3.25rem  ·  --dock-inset 1rem
+--wr-w     64px (52px on a phone)        the workspace rail's column
+--wr-tile  40px (36px)                   one rail tile
+--wr-open  284px                         the rail opened
+--sp-gap   10px (6px)                    the sheet's margin on the window ground
+--dock-inset 1rem (0.5rem)               floating islands' distance from the edge
 ```
 
 Breakpoints are Tailwind defaults.
 
 ## Surfaces
 
-- **Landing** (`app/page.tsx`) — Persuade.
+- **Landing** (`app/page.tsx`, `components/landing/`, `components/LandingNav.tsx`,
+  `components/LandingCta.tsx`) — Persuade. "One Evening": the page is one
+  evening of work, and the scroll is its clock. It opens at 7:02 PM with two
+  free hours, and every scene after that is a later time on the same night.
+
+  **It is night in both appearances.** The landing's tokens are scoped by
+  class rather than by `html.dark`: `.lp-night` (in `landing.css`) redefines
+  the system's own variables as the dark set on true black, with `#0d0d0f`
+  sunken, `#1a1a1c` raised windows, `#f5f5f7` ink and `#a1a1a6` / `#8e8e93`
+  greys, and the root `html`/`body` turn black under `html:has(.lp-root)` so
+  the overscroll bounce and scrollbar track are night too. Because nothing
+  is toggled on `<html>`, leaving for /sign-up hands the app back whatever
+  appearance the machine asked for. There is no appearance switch in the
+  landing nav.
+
+  **The only white is the Shipped flood.** `.lp-day` is the light set, used
+  once: a small lit window opens in the dark with the clock inside it, the
+  scroll widens it (`clip-path`) until it is the whole page and the list of
+  what got done arrives, then it closes back to nothing and the night
+  returns for the rest of the page. No other section is light.
+
+  **Thin figures, heavy words.** The display signature is the clock: weight
+  200, tabular figures, `-0.045em`, up to `clamp(5rem, 14.5vw, 10rem)`, with
+  its AM/PM at regular weight in `--fg-secondary`. The focus timer and the
+  funnel's remaining-actions count use the same thin tabular figure.
+  Headings are the opposite pole: the hook at 700, `clamp(2.375rem, 5vw,
+  4.5rem)`, `-0.04em`, line-height 1; section headings at 700,
+  `clamp(2rem, 3.8vw, 3.5rem)`, `-0.038em`, balanced. A scene's time is set
+  *inside* its heading as a thin grey first line (`.lp-time`), never as a
+  label above it; in the focus scene it grows to 1.9em in ink and races
+  beside the timer. Ledes are `--fg-secondary` at a 34rem measure.
+
+  **The scroll is the evening clock.** `EveningContext.tsx` holds one
+  motion value in minutes since midnight. Each pinned scene (`Scene.tsx`: a
+  section `length` viewports tall with a sticky 100svh stage) writes its own
+  segment of it across its progress, and writes the endpoint on a boundary
+  crossing so a fast flick still lands on the exact time; scrolling back
+  rewinds it. Over the hero the big figure is the time; past the hero the
+  nav gathers into a floating near-opaque pill (`rgba(16,16,18,0.96)`, so its
+  grey text holds contrast over the white flood too) and takes the clock
+  over beside a Lucide moon. The signature moment is Focus: the visitor's
+  own scroll runs a 45:00 timer to zero while the clock races the same
+  minutes forward.
+
+  Scroll progress is copied out of `useScroll` into a plain motion value
+  (`useScrollProgress`) before anything derives from it. Framer Motion 13
+  hands opacity and transforms derived straight from `useScroll` to a native
+  ViewTimeline that writes keyframes only across the input range, so a
+  fade-in fades back out past its end, differently per engine. Every scrubbed
+  value on the page goes through the plain-value path; don't bypass it.
+
+  **Every number is computed.** `evening.ts` holds three labelled example
+  plans (side project / launch / exam), `judge()` scores and rules out
+  actions the way the product does (locked behind unfinished milestones,
+  over the time, over the energy), and `tonight()` adds the ranked
+  estimates from the first action's start until they no longer fit before
+  9:30 PM — which is why the shipped time is not round. The hero's audience
+  switch (it rotates on its own until touched, typing that person's goal
+  into the composer) and the funnel's Time / Energy segmented controls are
+  live, and every later scene reads the same judgement. No testimonials, no
+  invented users or metrics; the proof is the product's arithmetic.
+
+  **Real surfaces at size.** App windows are quoted on `--bg-elevated` with
+  a hairline, `--r-xl` and `--shadow-3`. Funnel rows are flat hairline rows;
+  ruled-out rows are struck by a 1.5px line drawn by `scaleX` with the
+  reason beside them, and the survivors grow 3px score bars. The hero's
+  backlog is the card pile described below. After the story, two untimed night sections (who it is for, with
+  2px `--fg` rules over each column; the marquee of shipped features) lead
+  to the close, where the clock reads 7:02 PM again.
+
+  **The depth is the backlog, on a desk.** The hero pins for 190svh. Beside
+  the copy, forty cards lie in an even 5 x 8 grid on a plane seen in soft
+  perspective (`BacklogPile.tsx`: a 660 x 760 desk, `rotateX(56deg)
+  rotateZ(-32deg)` under `perspective: 1700px`, with a faint radial pool of
+  light under it). Sixteen are the evening's real actions (`#1b1b1e`, ink
+  titles, minutes); twenty-four are distractions (`#141416`, tertiary
+  titles, "Someday"). At 0.6 scale they read as a texture first and a list
+  second. While it is a desk it leans a few degrees toward the pointer. The
+  hero's scroll clears it the way the product does: each distraction is
+  struck through and lifts off the desk (up in Z, blurring out), the sixteen
+  slide into their three milestone columns under hairline heads, and the
+  desk turns to face the reader, so the hero's last frame is the plan
+  head-on. The desk is a canvas: the app's own 20px dot grid with a major
+  line every 80px (`.lp-desk-grid`), drawn out from the centre on arrival,
+  panning one major cell every 26s like an endless sheet, with a band of
+  light passing over its lines every 7.5s. The cards hover 14px above it, so
+  the lean shows real parallax. Once the columns have filed, the plan's
+  edges draw in the canvas's language (1.5px, round caps): a rail across the
+  three milestones with a gate at each, the first solid and the later two
+  locked and dashed, and a spine down each column with a node at every
+  action. On wide screens a mask fades the desk's near corner before it
+  reaches the headline. On phones the desk waits dim and low under the copy,
+  then rises to the middle once the copy has gone.
+
+  **Depth elsewhere is perspective and hand-over, nothing added.** App
+  windows tilt up into place as their scene starts (`rotateX` 16° to 0
+  about their bottom edge, at a 1400px perspective). In its last tenth,
+  every pinned scene except Shipped steps back (scale 0.94, opacity 0.35,
+  5px blur), so the next scene arrives in front of it.
+
+  The same cards carry the rest of the story. Beside the funnel's count, a
+  deck holds one card per action, with locked ones on top, then the ones
+  that won't fit tonight, then the also-rans. Each time the count drops, a
+  card is flicked off, until the last one turns over lit (`#f5f5f7` ground
+  with a soft white glow). At the close, tomorrow's first action (from
+  `tonight()`) is the one lit card on the desk. It is a white `.lp-day` card
+  with a "Next" chip and a "Start the clock" pill, and it leans toward the
+  pointer in 3D. Past the close's midpoint the bar's clock turns over to
+  7:02, tomorrow. Under the whole page lies the same canvas
+  (`Atmosphere.tsx`): the app canvas's 20px dot grid at white 0.11, dots only (the ruled lines belong to the desk), fixed,
+  moving at 0.35x the scroll, so the story glides over it. The pointer
+  carries a 280px light that brings a brighter copy of the sheet up where it
+  passes, so no stretch of the page is plain black. Over everything sits film grain, one fractal-noise tile at
+  0.1, stepped six times every 0.9s. The grain and the card float are still
+  under reduced motion, and so is the pile, which rests unsorted.
+  Depth comes from the product's own objects: no glows, no gradients, no
+  decorative shapes.
+
+  **Reduced motion renders every scene statically at its finished state.**
+  Scene progress becomes a constant 1, sections drop to ordinary height and
+  stop pinning, scene times print their own minute instead of following the
+  clock, typing is instant, the caret stops, the flood is a plain white
+  section, and the marquee wraps in place as a single copy.
+
+  **Mobile is edited, not shrunk.** Under 640px the ten locked rows
+  collapse into one summary row ("n actions in later milestones"), score
+  bars drop and open rows wrap to two lines beside their score; the plan
+  shows one action per milestone (three from 640px, all from 1024px); ledes in the pinned
+  scenes are hidden so each stage fits one viewport; the stage clears the
+  bar with 4.25rem of top padding below 1024px; the backlog loses its
+  deepest layer and moves under the copy.
+
+  The primary door is the house pill ("Plan my evening", then "Open your
+  goals" when signed in) carrying `.cta-shine` from `globals.css`: a slow
+  sweep in the button's own `currentColor` that travels half the cycle and
+  rests the other half. No eyebrows or kickers over headings, no section
+  numbers.
 - **Auth** (`app/sign-in`, `app/sign-up`, `components/auth/`) — Operate. The
   door makes the product's argument: one question per step, set at display
-  scale one notch under the landing statement (`clamp(2.5rem, 5.4vw,
-  4.75rem)`, `-0.04em`), with one field under it. No card; the page is the
+  scale (`clamp(2.5rem, 5.4vw, 4.75rem)`, `-0.04em`, the size zen gives a
+  task title), with one field under it. No card; the page is the
   form. The question is top-aligned at a fixed offset rather than centred, so
   it stands at the same height on every step and only its words change.
 
@@ -314,12 +455,72 @@ Breakpoints are Tailwind defaults.
   declined makes the refusal look negotiable. And every revision says what it
   did in a live region (`describeChange`), because the drawing is the whole
   right-hand column and a screen reader cannot see any of it.
-- **Space / canvas** (`app/space`) — the roadmap as a drawn graph. The one place
-  colour carries data, and the one place elevation carries attention.
+- **Space / orbit** (`app/space`, `components/workflow/GoalOrbit.tsx`,
+  `components/SpaceRail.tsx`) — Operate. Everything circles the goal; the
+  action to do now is the one facing you. The roadmap canvas does not live
+  here any more (the intake page still draws it, below).
+  **The window is the ground.** `--sp-ground` is `#000` at night and
+  `#f0f0f2` by day, and the page is two things on it: the rail at the left
+  and the orbit.
+  **One rail for goals and tools.** `SpaceRail` stands on the ground with no
+  capsule: the toggle, every goal as its category icon on a `--fill` tile
+  with a 2px meter inside it (the goal you are in rises: `--bg-elevated`,
+  `--shadow-1`), the new-goal tile in `--fg`, then search, sound,
+  appearance, settings and you. ⌘\\ opens it into a raised panel over the
+  orbit (`--bg-elevated`, `--shadow-3`, `--wr-open`); the contents keep the
+  open width and are clipped, so no tile moves under the pointer. Deleting a
+  goal confirms in its own row. There is no other left-hand control.
+  **The orbit.** One perspective (1600px), one plane tilted back 64deg. Each
+  milestone is a ring on it, first milestone outermost, so working through
+  the plan is travelling inward toward the goal. The ring you are on keeps a
+  fixed radius and is drawn bright (`--fg`, 1.5px); rings passed widen away
+  thin and fading (`--fg-tertiary`); rings ahead are dashed
+  (`--separator-strong`), the lock language. Finishing a milestone moves
+  every ring one step out and the goal one step nearer. A phase is a dot on
+  its ring, filled when done. Other rings space their dots evenly and drift;
+  the ring you are on fans its phases round the front instead, the Now
+  phase nearest you, the ones done to its left and the ones ahead to its
+  right, never more than 120deg either side, so the back of the ring behind
+  the goal stays clear and every Done visibly slides the dots along. The rings are real CSS 3D, and a fade never
+  sits on a preserve-3d element (it would flatten the dots into the plane):
+  it rides `--go-fade` on the line and each dot.
+  **The goal is the light.** Title at 650 / `-0.032em`, balanced, the why
+  in `--fg-secondary` beneath, then the share done as a thin 200-weight
+  figure. It stands just above the centre and outside the 3D scene; the
+  rings are masked away from under its measured box (an ellipse 1.42x the
+  box, soft from 72%), so no line crosses its words; the centre point is
+  drawn in the goal's own layer, outside the mask. The only gradient is the pool it throws on the plane: white light
+  in both appearances (on the grey day ground it brightens toward `#fff`).
+  **One card, hung on a stem.** The ring you are on turns its next phase to
+  the front, nearest you, and the action to do now hangs below that dot on a
+  1px `--fg` stem: the page's single raised card (`--bg-elevated`,
+  `--shadow-3`), with the milestone and phase as plain secondary text and
+  "2 of 3" (tabular sans figures) when the action is one task of several, the title, minutes and
+  energy, then Start (ink), Done and Open milestone. The front dot fills
+  round as its tasks are done (a conic fill on a registered `--go-p`), so a
+  Done that finishes one task of several still moves the orbit; one that
+  finishes the phase turns the ring to the next. Under the card, "Any time"
+  and "Any energy" segmented controls re-pick it live, and when nothing fits
+  the card says so and offers to loosen the setting.
+  **The rings as a list.** Down the right edge, each milestone as a row with
+  a mark drawn the way its ring is (filled tertiary when done, a bright
+  ring with a dot when current, dashed ahead), its title and `done/total` in
+  tabular figures. Hovering a row brightens its ring; clicking a row, a dot
+  or Open milestone opens the milestone view. "Add a milestone" adds one at
+  the end and opens it to be named.
+  **Motion.** Rings fade in from the centre outward on arrival; the current
+  ring springs to its next phase; the others drift slowly in opposite
+  directions; the plane leans a few degrees toward the pointer; the card
+  is replaced with a short blur-and-rise. Reduced motion stills all of it.
+  Below 900px the milestone list follows the orbit down the page, and below
+  480px "Open milestone" reads "Open" so the card's actions keep one row.
 
+- **Roadmap canvas** (`components/workflow/RoadmapCanvas.tsx`, on the intake
+  page) — the roadmap as a drawn graph. The one place colour carries data,
+  and the one place elevation carries attention.
   **A phase is a frame, not a card.** It holds its actions rather than wiring
   out to them, and that is a claim about the data rather than a preference:
-  `services/agents/app/domain.py` makes every task in phase N depend on all of
+  `apps/agents/app/domain.py` makes every task in phase N depend on all of
   phase N-1 and on nothing inside its own phase, so the actions of a phase are
   siblings. The hundred-odd lines that used to run from a phase to each of its
   actions therefore carried nothing — each said "this belongs to that", which
@@ -514,7 +715,9 @@ Breakpoints are Tailwind defaults.
   is pointer-only (drag to reorder), a keyboard equivalent sits in the same
   place at the same weight.
 - `prefers-reduced-motion` honoured everywhere.
-- Dark mode follows the system by default.
+- Dark mode follows the system by default. The landing is the one
+  exception: it is night in both appearances by design, scoped by class so
+  the app it opens still follows the machine.
 
 ## Asset Provenance
 
